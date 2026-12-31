@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -7,8 +10,6 @@ import (
 )
 
 func TestParseAuthConfig(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    string
@@ -54,8 +55,6 @@ func TestParseAuthConfig(t *testing.T) {
 }
 
 func TestAuthConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *AuthConfig
@@ -89,8 +88,6 @@ func TestAuthConfig_Copy(t *testing.T) {
 }
 
 func TestAuthConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *AuthConfig
@@ -206,8 +203,6 @@ func TestAuthConfig_Merge(t *testing.T) {
 }
 
 func TestAuthConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *AuthConfig
@@ -246,8 +241,6 @@ func TestAuthConfig_Finalize(t *testing.T) {
 }
 
 func TestAuthConfig_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *AuthConfig

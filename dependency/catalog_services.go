@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -15,8 +18,8 @@ var (
 	// Ensure implements
 	_ Dependency = (*CatalogServicesQuery)(nil)
 
-	// CatalogServicesQueryRe is the regular expression to use for CatalogNodesQuery.
-	CatalogServicesQueryRe = regexp.MustCompile(`\A` + dcRe + `\z`)
+	// CatalogServicesQueryRe is the regular expression to use for CatalogServicesQuery.
+	CatalogServicesQueryRe = regexp.MustCompile(`\A` + queryRe + dcRe + `\z`)
 )
 
 func init() {
@@ -34,7 +37,9 @@ type CatalogSnippet struct {
 type CatalogServicesQuery struct {
 	stopCh chan struct{}
 
-	dc string
+	dc        string
+	namespace string
+	partition string
 }
 
 // NewCatalogServicesQuery parses a string of the format @dc.
@@ -44,9 +49,16 @@ func NewCatalogServicesQuery(s string) (*CatalogServicesQuery, error) {
 	}
 
 	m := regexpMatch(CatalogServicesQueryRe, s)
+	queryParams, err := GetConsulQueryOpts(m, "catalog.services")
+	if err != nil {
+		return nil, err
+	}
+
 	return &CatalogServicesQuery{
-		stopCh: make(chan struct{}, 1),
-		dc:     m["dc"],
+		stopCh:    make(chan struct{}, 1),
+		dc:        m["dc"],
+		namespace: queryParams.Get(QueryNamespace),
+		partition: queryParams.Get(QueryPartition),
 	}, nil
 }
 
@@ -59,9 +71,15 @@ func (d *CatalogServicesQuery) Fetch(clients *ClientSet, opts *QueryOptions) (in
 	default:
 	}
 
-	opts = opts.Merge(&QueryOptions{
-		Datacenter: d.dc,
-	})
+	// default to the query params present while creating NewCatalogServicesQuery
+	// and then merge with the query params present in the query
+	defaultOpts := &QueryOptions{
+		Datacenter:      d.dc,
+		ConsulPartition: d.partition,
+		ConsulNamespace: d.namespace,
+	}
+
+	opts = defaultOpts.Merge(opts)
 
 	log.Printf("[TRACE] %s: GET %s", d, &url.URL{
 		Path:     "/v1/catalog/services",
@@ -100,10 +118,22 @@ func (d *CatalogServicesQuery) CanShare() bool {
 
 // String returns the human-friendly version of this dependency.
 func (d *CatalogServicesQuery) String() string {
+	var name string
 	if d.dc != "" {
-		return fmt.Sprintf("catalog.services(@%s)", d.dc)
+		name = name + "@" + d.dc
 	}
-	return "catalog.services"
+	if d.partition != "" {
+		name = name + "@partition=" + d.partition
+	}
+	if d.namespace != "" {
+		name = name + "@ns=" + d.namespace
+	}
+
+	if len(name) == 0 {
+		return "catalog.services"
+	}
+
+	return fmt.Sprintf("catalog.services(%s)", name)
 }
 
 // Stop halts the dependency's fetch function.
@@ -119,11 +149,6 @@ func (d *CatalogServicesQuery) Type() Type {
 // ByName is a sortable slice of CatalogService structs.
 type ByName []*CatalogSnippet
 
-func (s ByName) Len() int      { return len(s) }
-func (s ByName) Swap(i, j int) { s[i], s[j] = s[j], s[i] }
-func (s ByName) Less(i, j int) bool {
-	if s[i].Name <= s[j].Name {
-		return true
-	}
-	return false
-}
+func (s ByName) Len() int           { return len(s) }
+func (s ByName) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
+func (s ByName) Less(i, j int) bool { return s[i].Name < s[j].Name }

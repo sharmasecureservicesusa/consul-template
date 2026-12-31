@@ -1,8 +1,11 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package main
 
 import (
 	"fmt"
-	"io/ioutil"
+	"io"
 	"log"
 	"os"
 	"testing"
@@ -12,22 +15,24 @@ import (
 	"github.com/hashicorp/consul/sdk/testutil"
 )
 
-var testConsul *testutil.TestServer
-var testClients *dep.ClientSet
+var (
+	testConsul  *testutil.TestServer
+	testClients *dep.ClientSet
+)
 
 func TestMain(m *testing.M) {
-	log.SetOutput(ioutil.Discard)
 	tb := &test.TestingTB{}
 	consul, err := testutil.NewTestServerConfigT(tb,
 		func(c *testutil.TestServerConfig) {
 			c.LogLevel = "warn"
-			c.Stdout = ioutil.Discard
-			c.Stderr = ioutil.Discard
+			c.Stdout = io.Discard
+			c.Stderr = io.Discard
 		})
 	if err != nil {
 		log.Fatal(fmt.Errorf("failed to start consul server: %v", err))
 	}
 	testConsul = consul
+	log.SetOutput(io.Discard)
 
 	clients := dep.NewClientSet()
 	if err := clients.CreateConsulClient(&dep.CreateConsulClientInput{

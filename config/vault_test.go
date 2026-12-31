@@ -1,15 +1,19 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
+	"crypto/tls"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/hashicorp/vault/api"
 )
 
 func TestVaultConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *VaultConfig
@@ -32,11 +36,20 @@ func TestVaultConfig_Copy(t *testing.T) {
 				Retry:      &RetryConfig{Enabled: Bool(true)},
 				SSL:        &SSLConfig{Enabled: Bool(true)},
 				Token:      String("token"),
+				TLSConfig: &tls.Config{
+					ServerName: "server",
+				},
 				Transport: &TransportConfig{
 					DialKeepAlive: TimeDuration(20 * time.Second),
 				},
-				UnwrapToken:         Bool(true),
-				VaultAgentTokenFile: String("/tmp/vault/agent/token"),
+				UnwrapToken:                Bool(true),
+				VaultAgentTokenFile:        String("/tmp/vault/agent/token"),
+				DefaultLeaseDuration:       TimeDuration(5 * time.Minute),
+				LeaseRenewalThreshold:      Float64(0.70),
+				K8SAuthRoleName:            String("default"),
+				K8SServiceAccountTokenPath: String("account_token_path"),
+				K8SServiceAccountToken:     String("account_token"),
+				K8SServiceMountPath:        String("kubernetes"),
 			},
 		},
 	}
@@ -51,9 +64,14 @@ func TestVaultConfig_Copy(t *testing.T) {
 	}
 }
 
-func TestVaultConfig_Merge(t *testing.T) {
-	t.Parallel()
+// test simple nil rendering (there was a bug for this)
+func TestVaultGoString(t *testing.T) {
+	v := &VaultConfig{}
+	v.GoString()
+	(*v).GoString()
+}
 
+func TestVaultConfig_Merge(t *testing.T) {
 	cases := []struct {
 		name string
 		a    *VaultConfig
@@ -300,6 +318,150 @@ func TestVaultConfig_Merge(t *testing.T) {
 			&VaultConfig{Transport: &TransportConfig{DialKeepAlive: TimeDuration(10 * time.Second)}},
 			&VaultConfig{Transport: &TransportConfig{DialKeepAlive: TimeDuration(10 * time.Second)}},
 		},
+		{
+			"default_lease_duration_overrides",
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(2 * time.Minute)},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(2 * time.Minute)},
+		},
+		{
+			"default_lease_duration_empty_one",
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+			&VaultConfig{},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+		},
+		{
+			"default_lease_duration_empty_two",
+			&VaultConfig{},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+		},
+		{
+			"default_lease_duration_same",
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+			&VaultConfig{DefaultLeaseDuration: TimeDuration(5 * time.Minute)},
+		},
+		{
+			"lease_renewal_threshold_overrides",
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.8)},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+		},
+		{
+			"lease_renewal_threshold_empty_one",
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+			&VaultConfig{},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+		},
+		{
+			"lease_renewal_threshold_empty_two",
+			&VaultConfig{},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+		},
+		{
+			"lease_renewal_threshold_same",
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+			&VaultConfig{LeaseRenewalThreshold: Float64(0.7)},
+		},
+		{
+			"k8s_auth_role_name_overrides",
+			&VaultConfig{K8SAuthRoleName: String("first")},
+			&VaultConfig{K8SAuthRoleName: String("second")},
+			&VaultConfig{K8SAuthRoleName: String("second")},
+		},
+		{
+			"k8s_auth_role_name_empty_one",
+			&VaultConfig{K8SAuthRoleName: String("first")},
+			&VaultConfig{},
+			&VaultConfig{K8SAuthRoleName: String("first")},
+		},
+		{
+			"k8s_auth_role_name_empty_two",
+			&VaultConfig{},
+			&VaultConfig{K8SAuthRoleName: String("second")},
+			&VaultConfig{K8SAuthRoleName: String("second")},
+		},
+		{
+			"k8s_auth_role_name_same",
+			&VaultConfig{K8SAuthRoleName: String("same")},
+			&VaultConfig{K8SAuthRoleName: String("same")},
+			&VaultConfig{K8SAuthRoleName: String("same")},
+		},
+		{
+			"k8s_service_account_token_overrides",
+			&VaultConfig{K8SServiceAccountToken: String("first")},
+			&VaultConfig{K8SServiceAccountToken: String("second")},
+			&VaultConfig{K8SServiceAccountToken: String("second")},
+		},
+		{
+			"k8s_service_account_token_empty_one",
+			&VaultConfig{K8SServiceAccountToken: String("first")},
+			&VaultConfig{},
+			&VaultConfig{K8SServiceAccountToken: String("first")},
+		},
+		{
+			"k8s_service_account_token_empty_two",
+			&VaultConfig{},
+			&VaultConfig{K8SServiceAccountToken: String("second")},
+			&VaultConfig{K8SServiceAccountToken: String("second")},
+		},
+		{
+			"k8s_service_account_token_same",
+			&VaultConfig{K8SServiceAccountToken: String("same")},
+			&VaultConfig{K8SServiceAccountToken: String("same")},
+			&VaultConfig{K8SServiceAccountToken: String("same")},
+		},
+		{
+			"k8s_service_account_token_path_overrides",
+			&VaultConfig{K8SServiceAccountTokenPath: String("first")},
+			&VaultConfig{K8SServiceAccountTokenPath: String("second")},
+			&VaultConfig{K8SServiceAccountTokenPath: String("second")},
+		},
+		{
+			"k8s_service_account_token_path_empty_one",
+			&VaultConfig{K8SServiceAccountTokenPath: String("first")},
+			&VaultConfig{},
+			&VaultConfig{K8SServiceAccountTokenPath: String("first")},
+		},
+		{
+			"k8s_service_account_token_path_empty_two",
+			&VaultConfig{},
+			&VaultConfig{K8SServiceAccountTokenPath: String("second")},
+			&VaultConfig{K8SServiceAccountTokenPath: String("second")},
+		},
+		{
+			"k8s_service_account_token_path_same",
+			&VaultConfig{K8SServiceAccountTokenPath: String("same")},
+			&VaultConfig{K8SServiceAccountTokenPath: String("same")},
+			&VaultConfig{K8SServiceAccountTokenPath: String("same")},
+		},
+		{
+			"k8s_service_mount_path_overrides",
+			&VaultConfig{K8SServiceMountPath: String("first")},
+			&VaultConfig{K8SServiceMountPath: String("second")},
+			&VaultConfig{K8SServiceMountPath: String("second")},
+		},
+		{
+			"k8s_service_mount_path_empty_one",
+			&VaultConfig{K8SServiceMountPath: String("first")},
+			&VaultConfig{},
+			&VaultConfig{K8SServiceMountPath: String("first")},
+		},
+		{
+			"k8s_service_mount_path_empty_two",
+			&VaultConfig{},
+			&VaultConfig{K8SServiceMountPath: String("second")},
+			&VaultConfig{K8SServiceMountPath: String("second")},
+		},
+		{
+			"k8s_service_mount_path_same",
+			&VaultConfig{K8SServiceMountPath: String("same")},
+			&VaultConfig{K8SServiceMountPath: String("same")},
+			&VaultConfig{K8SServiceMountPath: String("same")},
+		},
 	}
 
 	for i, tc := range cases {
@@ -313,15 +475,15 @@ func TestVaultConfig_Merge(t *testing.T) {
 }
 
 func TestVaultConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
+		env  map[string]string
 		i    *VaultConfig
 		r    *VaultConfig
 	}{
 		{
 			"empty",
+			nil,
 			&VaultConfig{},
 			&VaultConfig{
 				Address:    String(""),
@@ -335,13 +497,14 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					Attempts:   Int(DefaultRetryAttempts),
 				},
 				SSL: &SSLConfig{
-					CaCert:     String(""),
-					CaPath:     String(""),
-					Cert:       String(""),
-					Enabled:    Bool(true),
-					Key:        String(""),
-					ServerName: String(""),
-					Verify:     Bool(true),
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
 				},
 				Token: String(""),
 				Transport: &TransportConfig{
@@ -351,13 +514,21 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
 					MaxIdleConns:        Int(DefaultMaxIdleConns),
 					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
 					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
 				},
-				UnwrapToken: Bool(DefaultVaultUnwrapToken),
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
 			},
 		},
 		{
 			"with_address",
+			nil,
 			&VaultConfig{
 				Address: String("address"),
 			},
@@ -373,13 +544,14 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					Attempts:   Int(DefaultRetryAttempts),
 				},
 				SSL: &SSLConfig{
-					CaCert:     String(""),
-					CaPath:     String(""),
-					Cert:       String(""),
-					Enabled:    Bool(true),
-					Key:        String(""),
-					ServerName: String(""),
-					Verify:     Bool(true),
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
 				},
 				Token: String(""),
 				Transport: &TransportConfig{
@@ -389,13 +561,138 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
 					MaxIdleConns:        Int(DefaultMaxIdleConns),
 					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
 					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
 				},
-				UnwrapToken: Bool(DefaultVaultUnwrapToken),
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
+			},
+		},
+		{
+			"with_max_conns",
+			nil,
+			&VaultConfig{
+				Address: String("address"),
+				Transport: &TransportConfig{
+					MaxIdleConns:        Int(20),
+					MaxIdleConnsPerHost: Int(5),
+					MaxConnsPerHost:     Int(100),
+				},
+			},
+			&VaultConfig{
+				Address:    String("address"),
+				Enabled:    Bool(true),
+				Namespace:  String(""),
+				RenewToken: Bool(false),
+				Retry: &RetryConfig{
+					Backoff:    TimeDuration(DefaultRetryBackoff),
+					MaxBackoff: TimeDuration(DefaultRetryMaxBackoff),
+					Enabled:    Bool(true),
+					Attempts:   Int(DefaultRetryAttempts),
+				},
+				SSL: &SSLConfig{
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
+				},
+				Token: String(""),
+				Transport: &TransportConfig{
+					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
+					DialTimeout:         TimeDuration(DefaultDialTimeout),
+					DisableKeepAlives:   Bool(false),
+					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
+					MaxIdleConns:        Int(20),
+					MaxIdleConnsPerHost: Int(5),
+					MaxConnsPerHost:     Int(100),
+					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
+				},
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
 			},
 		},
 		{
 			"with_ssl_config",
+			nil,
+			&VaultConfig{
+				Address: String("address"),
+				SSL: &SSLConfig{
+					CaCert:      String("ca_cert"),
+					CaCertBytes: String("ca_cert_bytes"),
+					CaPath:      String("ca_path"),
+					Cert:        String("cert"),
+					Enabled:     Bool(false),
+					Key:         String("key"),
+					ServerName:  String("server_name"),
+					Verify:      Bool(false),
+				},
+			},
+			&VaultConfig{
+				Address:    String("address"),
+				Enabled:    Bool(true),
+				Namespace:  String(""),
+				RenewToken: Bool(false),
+				Retry: &RetryConfig{
+					Backoff:    TimeDuration(DefaultRetryBackoff),
+					MaxBackoff: TimeDuration(DefaultRetryMaxBackoff),
+					Enabled:    Bool(true),
+					Attempts:   Int(DefaultRetryAttempts),
+				},
+				SSL: &SSLConfig{
+					CaCert:      String("ca_cert"),
+					CaCertBytes: String("ca_cert_bytes"),
+					CaPath:      String("ca_path"),
+					Cert:        String("cert"),
+					Enabled:     Bool(false),
+					Key:         String("key"),
+					ServerName:  String("server_name"),
+					Verify:      Bool(false),
+				},
+				Token: String(""),
+				Transport: &TransportConfig{
+					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
+					DialTimeout:         TimeDuration(DefaultDialTimeout),
+					DisableKeepAlives:   Bool(false),
+					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
+					MaxIdleConns:        Int(DefaultMaxIdleConns),
+					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
+					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
+				},
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
+			},
+		},
+		{
+			"with_ssl_config_env",
+			map[string]string{
+				api.EnvVaultCACert:        "ca_cert",
+				api.EnvVaultCACertBytes:   "ca_cert_bytes",
+				api.EnvVaultCAPath:        "ca_path",
+				api.EnvVaultClientCert:    "cert",
+				api.EnvVaultClientKey:     "key",
+				api.EnvVaultTLSServerName: "server_name",
+				api.EnvVaultSkipVerify:    "true",
+			},
 			&VaultConfig{
 				Address: String("address"),
 			},
@@ -411,13 +708,14 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					Attempts:   Int(DefaultRetryAttempts),
 				},
 				SSL: &SSLConfig{
-					CaCert:     String(""),
-					CaPath:     String(""),
-					Cert:       String(""),
-					Enabled:    Bool(true),
-					Key:        String(""),
-					ServerName: String(""),
-					Verify:     Bool(true),
+					CaCert:      String("ca_cert"),
+					CaCertBytes: String("ca_cert_bytes"),
+					CaPath:      String("ca_path"),
+					Cert:        String("cert"),
+					Enabled:     Bool(true),
+					Key:         String("key"),
+					ServerName:  String("server_name"),
+					Verify:      Bool(false),
 				},
 				Token: String(""),
 				Transport: &TransportConfig{
@@ -427,15 +725,173 @@ func TestVaultConfig_Finalize(t *testing.T) {
 					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
 					MaxIdleConns:        Int(DefaultMaxIdleConns),
 					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
 					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
 				},
-				UnwrapToken: Bool(DefaultVaultUnwrapToken),
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
+			},
+		},
+		{
+			"with_default_lease_duration",
+			nil,
+			&VaultConfig{
+				Address:              String("address"),
+				DefaultLeaseDuration: TimeDuration(1 * time.Minute),
+			},
+			&VaultConfig{
+				Address:    String("address"),
+				Enabled:    Bool(true),
+				Namespace:  String(""),
+				RenewToken: Bool(false),
+				Retry: &RetryConfig{
+					Backoff:    TimeDuration(DefaultRetryBackoff),
+					MaxBackoff: TimeDuration(DefaultRetryMaxBackoff),
+					Enabled:    Bool(true),
+					Attempts:   Int(DefaultRetryAttempts),
+				},
+				SSL: &SSLConfig{
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
+				},
+				Token: String(""),
+				Transport: &TransportConfig{
+					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
+					DialTimeout:         TimeDuration(DefaultDialTimeout),
+					DisableKeepAlives:   Bool(false),
+					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
+					MaxIdleConns:        Int(DefaultMaxIdleConns),
+					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
+					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
+				},
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(1 * time.Minute),
+				LeaseRenewalThreshold:      Float64(DefaultLeaseRenewalThreshold),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
+			},
+		},
+		{
+			"with_lease_renewal_threshold",
+			nil,
+			&VaultConfig{
+				Address:               String("address"),
+				LeaseRenewalThreshold: Float64(0.70),
+			},
+			&VaultConfig{
+				Address:    String("address"),
+				Enabled:    Bool(true),
+				Namespace:  String(""),
+				RenewToken: Bool(false),
+				Retry: &RetryConfig{
+					Backoff:    TimeDuration(DefaultRetryBackoff),
+					MaxBackoff: TimeDuration(DefaultRetryMaxBackoff),
+					Enabled:    Bool(true),
+					Attempts:   Int(DefaultRetryAttempts),
+				},
+				SSL: &SSLConfig{
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
+				},
+				Token: String(""),
+				Transport: &TransportConfig{
+					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
+					DialTimeout:         TimeDuration(DefaultDialTimeout),
+					DisableKeepAlives:   Bool(false),
+					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
+					MaxIdleConns:        Int(DefaultMaxIdleConns),
+					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
+					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
+				},
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(0.70),
+				K8SAuthRoleName:            String(""),
+				K8SServiceAccountTokenPath: String(DefaultK8SServiceAccountTokenPath),
+				K8SServiceAccountToken:     String(""),
+				K8SServiceMountPath:        String(DefaultK8SServiceMountPath),
+			},
+		},
+		{
+			"with_k8s_settings",
+			nil,
+			&VaultConfig{
+				K8SAuthRoleName:            String("K8SAuthRoleName"),
+				K8SServiceAccountTokenPath: String("K8SServiceAccountTokenPath"),
+				K8SServiceAccountToken:     String("K8SServiceAccountToken"),
+				K8SServiceMountPath:        String("K8SServiceMountPath"),
+			},
+			&VaultConfig{
+				Address:    String(""),
+				Enabled:    Bool(false),
+				Namespace:  String(""),
+				RenewToken: Bool(false),
+				Retry: &RetryConfig{
+					Backoff:    TimeDuration(DefaultRetryBackoff),
+					MaxBackoff: TimeDuration(DefaultRetryMaxBackoff),
+					Enabled:    Bool(true),
+					Attempts:   Int(DefaultRetryAttempts),
+				},
+				SSL: &SSLConfig{
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(true),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
+				},
+				Token: String(""),
+				Transport: &TransportConfig{
+					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
+					DialTimeout:         TimeDuration(DefaultDialTimeout),
+					DisableKeepAlives:   Bool(false),
+					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
+					MaxIdleConns:        Int(DefaultMaxIdleConns),
+					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
+					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
+				},
+				UnwrapToken:                Bool(DefaultVaultUnwrapToken),
+				DefaultLeaseDuration:       TimeDuration(DefaultVaultLeaseDuration),
+				LeaseRenewalThreshold:      Float64(0.90),
+				K8SAuthRoleName:            String("K8SAuthRoleName"),
+				K8SServiceAccountTokenPath: String("K8SServiceAccountTokenPath"),
+				K8SServiceAccountToken:     String("K8SServiceAccountToken"),
+				K8SServiceMountPath:        String("K8SServiceMountPath"),
 			},
 		},
 	}
 
 	for i, tc := range cases {
 		t.Run(fmt.Sprintf("%d_%s", i, tc.name), func(t *testing.T) {
+			if tc.env != nil {
+				for k, v := range tc.env {
+					t.Setenv(k, v)
+				}
+			}
 			tc.i.Finalize()
 			if !reflect.DeepEqual(tc.r, tc.i) {
 				t.Errorf("\nexp: %#v\nact: %#v", tc.r, tc.i)
@@ -445,8 +901,6 @@ func TestVaultConfig_Finalize(t *testing.T) {
 }
 
 func TestVaultConfig_TokenRenew(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name   string
 		act    *VaultConfig
@@ -497,7 +951,6 @@ func TestVaultConfig_TokenRenew(t *testing.T) {
 	}
 	for i, tc := range cases {
 		t.Run(fmt.Sprintf("%d_%s", i, tc.name), func(t *testing.T) {
-
 			tc.act.Finalize()
 			for _, f := range tc.fields {
 				av := reflect.Indirect(reflect.ValueOf(*tc.act).FieldByName(f))
@@ -511,4 +964,85 @@ func TestVaultConfig_TokenRenew(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVaultConfig_Merge_TLSConfig(t *testing.T) {
+	t.Parallel()
+
+	tlsConfig1 := &tls.Config{InsecureSkipVerify: true}
+	tlsConfig2 := &tls.Config{InsecureSkipVerify: false}
+
+	cases := []struct {
+		name string
+		a    *VaultConfig
+		b    *VaultConfig
+		r    *VaultConfig
+	}{
+		{
+			"nil_a",
+			nil,
+			&VaultConfig{TLSConfig: tlsConfig1},
+			&VaultConfig{TLSConfig: tlsConfig1},
+		},
+		{
+			"nil_b",
+			&VaultConfig{TLSConfig: tlsConfig1},
+			nil,
+			&VaultConfig{TLSConfig: tlsConfig1},
+		},
+		{
+			"nil_both",
+			nil,
+			nil,
+			nil,
+		},
+		{
+			"empty",
+			&VaultConfig{},
+			&VaultConfig{},
+			&VaultConfig{},
+		},
+		{
+			"tlsconfig_overrides",
+			&VaultConfig{TLSConfig: tlsConfig1},
+			&VaultConfig{TLSConfig: tlsConfig2},
+			&VaultConfig{TLSConfig: tlsConfig2},
+		},
+		{
+			"tlsconfig_empty",
+			&VaultConfig{TLSConfig: tlsConfig1},
+			&VaultConfig{},
+			&VaultConfig{TLSConfig: tlsConfig1},
+		},
+		{
+			"tlsconfig_empty_one",
+			&VaultConfig{},
+			&VaultConfig{TLSConfig: tlsConfig1},
+			&VaultConfig{TLSConfig: tlsConfig1},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.a.Merge(tc.b)
+			if tc.r == nil {
+				if r != nil {
+					t.Errorf("\nexp: %#v\nact: %#v", tc.r, r)
+				}
+			} else {
+				if !reflect.DeepEqual(r.TLSConfig, tc.r.TLSConfig) {
+					t.Errorf("\nexp: %#v\nact: %#v", tc.r.TLSConfig, r.TLSConfig)
+				}
+			}
+		})
+	}
+}
+
+func findSubstring(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }

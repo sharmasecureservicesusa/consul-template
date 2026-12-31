@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package watch
 
 import (
@@ -156,4 +159,18 @@ func (d *TestDepRetry) Stop() {}
 
 func (d *TestDepRetry) Type() dep.Type {
 	return dep.TypeLocal
+}
+
+// TestDepBlock is a dependency that think's its blocking
+type TestDepBlock struct {
+	TestDep
+}
+
+func (d *TestDepBlock) Fetch(clients *dep.ClientSet, opts *dep.QueryOptions) (interface{}, *dep.ResponseMetadata, error) {
+	meta := &dep.ResponseMetadata{LastIndex: 100, BlockOnNil: true}
+	return nil, meta, nil
+}
+
+func (d *TestDepBlock) String() string {
+	return "test_dep_block"
 }

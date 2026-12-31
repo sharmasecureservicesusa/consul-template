@@ -1,16 +1,21 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package template
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -20,13 +25,17 @@ import (
 	"text/template"
 	"time"
 
+	"dario.cat/mergo"
 	"github.com/BurntSushi/toml"
 	spewLib "github.com/davecgh/go-spew/spew"
-	dep "github.com/hashicorp/consul-template/dependency"
 	"github.com/hashicorp/consul/api"
 	socktmpl "github.com/hashicorp/go-sockaddr/template"
 	"github.com/pkg/errors"
-	yaml "gopkg.in/yaml.v2"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+	"gopkg.in/yaml.v2"
+
+	dep "github.com/hashicorp/consul-template/dependency"
 )
 
 // now is function that represents the current time in UTC. This is here
@@ -66,6 +75,80 @@ func datacentersFunc(b *Brain, used, missing *dep.Set) func(ignore ...bool) ([]s
 	}
 }
 
+// partitionsFunc returns or accumulates partition dependencies.
+func partitionsFunc(b *Brain, used, missing *dep.Set) func() ([]*dep.Partition, error) {
+	return func() ([]*dep.Partition, error) {
+		result := []*dep.Partition{}
+
+		d, err := dep.NewListPartitionsQuery()
+		if err != nil {
+			return result, err
+		}
+
+		used.Add(d)
+
+		if value, ok := b.Recall(d); ok {
+			return value.([]*dep.Partition), nil
+		}
+
+		missing.Add(d)
+
+		return result, nil
+	}
+}
+
+// exportedServicesFunc returns or accumulates partition dependencies.
+func exportedServicesFunc(b *Brain, used, missing *dep.Set) func(...string) ([]dep.ExportedService, error) {
+	return func(s ...string) ([]dep.ExportedService, error) {
+		result := []dep.ExportedService{}
+
+		if len(s) > 1 {
+			return result, errors.New("exportedServices: wrong number of arguments, expected 0 or 1")
+		}
+
+		d, err := dep.NewListExportedServicesQuery(strings.Join(s, ""))
+		if err != nil {
+			return result, err
+		}
+
+		used.Add(d)
+
+		if value, ok := b.Recall(d); ok {
+			return value.([]dep.ExportedService), nil
+		}
+
+		missing.Add(d)
+
+		return result, nil
+	}
+}
+
+// importedServicesFunc returns or accumulates imported services dependencies for a partition.
+func importedServicesFunc(b *Brain, used, missing *dep.Set) func(string) ([]dep.ImportedService, error) {
+	return func(partition string) ([]dep.ImportedService, error) {
+		result := []dep.ImportedService{}
+
+		if partition == "" {
+			return result, errors.New("importedServices: partition name is required")
+		}
+
+		d, err := dep.NewListImportedServicesQuery(partition)
+		if err != nil {
+			return result, err
+		}
+
+		used.Add(d)
+
+		if value, ok := b.Recall(d); ok {
+			return value.([]dep.ImportedService), nil
+		}
+
+		missing.Add(d)
+
+		return result, nil
+	}
+}
+
 // envFunc returns a function which checks the value of an environment variable.
 // Invokers can specify their own environment, which takes precedences over any
 // real environment variables
@@ -79,6 +162,53 @@ func envFunc(env []string) func(string) (string, error) {
 			}
 		}
 		return os.Getenv(s), nil
+	}
+}
+
+// mustEnvFunc returns a function which checks the value of an environment variable
+// and returns an error if environment variable value is empty.
+// Invokers can specify their own environment, which takes precedences over any
+// real environment variables.
+func mustEnvFunc(env []string) func(string) (string, error) {
+	return func(s string) (string, error) {
+		val := ""
+		for _, e := range env {
+			split := strings.SplitN(e, "=", 2)
+			k, v := split[0], split[1]
+			if k == s {
+				val = v
+				break
+			}
+		}
+		if val == "" {
+			val = os.Getenv(s)
+		}
+		if val == "" {
+			return "", fmt.Errorf("required environment variable %s is empty", s)
+		}
+		return val, nil
+	}
+}
+
+// envWithDefaultFunc returns a function which checks the value of an environment variable.
+// Invokers can specify their own environment, which takes precedences over any
+// real environment variables.
+// If an environment variable is found, the value of that variable will be used. This includes empty values.
+// Otherwise, the default will be used instead.
+func envWithDefaultFunc(env []string) func(string, string) (string, error) {
+	return func(s string, def string) (string, error) {
+		for _, e := range env {
+			split := strings.SplitN(e, "=", 2)
+			k, v := split[0], split[1]
+			if k == s {
+				return v, nil
+			}
+		}
+		val, isPresent := os.LookupEnv(s)
+		if isPresent {
+			return val, nil
+		}
+		return def, nil
 	}
 }
 
@@ -111,11 +241,12 @@ func fileFunc(b *Brain, used, missing *dep.Set, sandboxPath string) func(string)
 		if len(s) == 0 {
 			return "", nil
 		}
-		err := pathInSandbox(sandboxPath, s)
+
+		resolvedPath, err := resolveSandboxedPath(sandboxPath, strings.TrimSpace(s))
 		if err != nil {
 			return "", err
 		}
-		d, err := dep.NewFileQuery(s)
+		d, err := dep.NewFileQuery(resolvedPath)
 		if err != nil {
 			return "", err
 		}
@@ -267,9 +398,8 @@ func lsFunc(b *Brain, used, missing *dep.Set, emptyIsSafe bool) func(string) ([]
 }
 
 // nodeFunc returns or accumulates catalog node dependency.
-func nodeFunc(b *Brain, used, missing *dep.Set) func(...string) (*dep.CatalogNode, error) {
-	return func(s ...string) (*dep.CatalogNode, error) {
-
+func nodeFunc(b *Brain, used, missing *dep.Set) func(...string) (interface{}, error) {
+	return func(s ...string) (interface{}, error) {
 		d, err := dep.NewCatalogNodeQuery(strings.Join(s, ""))
 		if err != nil {
 			return nil, err
@@ -309,22 +439,81 @@ func nodesFunc(b *Brain, used, missing *dep.Set) func(...string) ([]*dep.Node, e
 	}
 }
 
-// secretFunc returns or accumulates secret dependencies from Vault.
-func secretFunc(b *Brain, used, missing *dep.Set) func(...string) (*dep.Secret, error) {
-	return func(s ...string) (*dep.Secret, error) {
-		var result *dep.Secret
+// peeringsFunc returns or accumulates peerings.
+func peeringsFunc(b *Brain, used, missing *dep.Set) func(...string) ([]*dep.Peering, error) {
+	return func(s ...string) ([]*dep.Peering, error) {
+		result := []*dep.Peering{}
 
-		if len(s) == 0 {
-			return result, nil
+		d, err := dep.NewListPeeringQuery(strings.Join(s, ""))
+		if err != nil {
+			return nil, err
 		}
 
-		// TODO: Refactor into separate template functions
+		used.Add(d)
+
+		if value, ok := b.Recall(d); ok {
+			return value.([]*dep.Peering), nil
+		}
+
+		missing.Add(d)
+
+		return result, nil
+	}
+}
+
+// pkiCertFunc returns a PKI cert from Vault
+func pkiCertFunc(b *Brain, used, missing *dep.Set, destPath string) func(...string) (interface{}, error) {
+	return func(s ...string) (interface{}, error) {
+		if len(s) == 0 {
+			return nil, nil
+		}
+
 		path, rest := s[0], s[1:]
 		data := make(map[string]interface{})
 		for _, str := range rest {
+			if len(str) == 0 {
+				continue
+			}
 			parts := strings.SplitN(str, "=", 2)
 			if len(parts) != 2 {
-				return result, fmt.Errorf("not k=v pair %q", str)
+				return nil, fmt.Errorf("not k=v pair %q", str)
+			}
+
+			k, v := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+			data[k] = v
+		}
+
+		d, err := dep.NewVaultPKIQuery(path, destPath, data)
+		if err != nil {
+			return nil, err
+		}
+
+		used.Add(d)
+		if value, ok := b.Recall(d); ok {
+			return value, nil
+		}
+		missing.Add(d)
+
+		return nil, nil
+	}
+}
+
+// secretFunc returns or accumulates secret dependencies from Vault.
+func secretFunc(b *Brain, used, missing *dep.Set) func(...string) (interface{}, error) {
+	return func(s ...string) (interface{}, error) {
+		if len(s) == 0 {
+			return nil, nil
+		}
+
+		path, rest := s[0], s[1:]
+		data := make(map[string]interface{})
+		for _, str := range rest {
+			if len(str) == 0 {
+				continue
+			}
+			parts := strings.SplitN(str, "=", 2)
+			if len(parts) != 2 {
+				return nil, fmt.Errorf("not k=v pair %q", str)
 			}
 
 			k, v := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
@@ -334,7 +523,8 @@ func secretFunc(b *Brain, used, missing *dep.Set) func(...string) (*dep.Secret, 
 		var d dep.Dependency
 		var err error
 
-		if len(rest) == 0 {
+		isReadQuery := len(rest) == 0
+		if isReadQuery {
 			d, err = dep.NewVaultReadQuery(path)
 		} else {
 			d, err = dep.NewVaultWriteQuery(path, data)
@@ -347,13 +537,12 @@ func secretFunc(b *Brain, used, missing *dep.Set) func(...string) (*dep.Secret, 
 		used.Add(d)
 
 		if value, ok := b.Recall(d); ok {
-			result = value.(*dep.Secret)
-			return result, nil
+			return value.(*dep.Secret), nil
 		}
 
 		missing.Add(d)
 
-		return result, nil
+		return nil, nil
 	}
 }
 
@@ -515,8 +704,8 @@ func connectCARootsFunc(b *Brain, used, missing *dep.Set,
 }
 
 func connectLeafFunc(b *Brain, used, missing *dep.Set,
-) func(...string) (*api.LeafCert, error) {
-	return func(s ...string) (*api.LeafCert, error) {
+) func(...string) (interface{}, error) {
+	return func(s ...string) (interface{}, error) {
 		if len(s) == 0 || s[0] == "" {
 			return nil, nil
 		}
@@ -527,7 +716,6 @@ func connectLeafFunc(b *Brain, used, missing *dep.Set,
 		}
 		missing.Add(d)
 		return nil, nil
-
 	}
 }
 
@@ -615,13 +803,13 @@ func base64URLEncode(s string) (string, error) {
 // byKey accepts a slice of KV pairs and returns a map of the top-level
 // key to all its subkeys. For example:
 //
-//		elasticsearch/a //=> "1"
-//		elasticsearch/b //=> "2"
-//		redis/a/b //=> "3"
+//	elasticsearch/a //=> "1"
+//	elasticsearch/b //=> "2"
+//	redis/a/b //=> "3"
 //
 // Passing the result from Consul through byTag would yield:
 //
-// 		map[string]map[string]string{
+//		map[string]map[string]string{
 //	  	"elasticsearch": &dep.KeyPair{"a": "1"}, &dep.KeyPair{"b": "2"},
 //			"redis": &dep.KeyPair{"a/b": "3"}
 //		}
@@ -647,6 +835,35 @@ func byKey(pairs []*dep.KeyPair) (map[string]map[string]*dep.KeyPair, error) {
 		newPair := *pair
 		newPair.Key = key
 		m[top][key] = &newPair
+	}
+
+	return m, nil
+}
+
+// byPort is a template func that takes the provided services and
+// produces a map based on Service Port.
+//
+// The map key is an integer representing the service port. The map value is a
+// slice of Services which have the port assigned.
+func byPort(in interface{}) (map[int][]interface{}, error) {
+	m := make(map[int][]interface{})
+
+	switch typed := in.(type) {
+	case nil:
+	case []*dep.CatalogService:
+		for _, s := range typed {
+			m[s.ServicePort] = append(m[s.ServicePort], s)
+		}
+	case []*dep.HealthService:
+		for _, s := range typed {
+			m[s.Port] = append(m[s.Port], s)
+		}
+	case []*dep.NomadService:
+		for _, s := range typed {
+			m[s.Port] = append(m[s.Port], s)
+		}
+	default:
+		return nil, fmt.Errorf("byPort: wrong argument type %T", in)
 	}
 
 	return m, nil
@@ -680,6 +897,18 @@ func byTag(in interface{}) (map[string][]interface{}, error) {
 				m[t] = append(m[t], s)
 			}
 		}
+	case []*dep.NomadServicesSnippet:
+		for _, s := range typed {
+			for _, t := range s.Tags {
+				m[t] = append(m[t], s)
+			}
+		}
+	case []*dep.NomadService:
+		for _, s := range typed {
+			for _, t := range s.Tags {
+				m[t] = append(m[t], s)
+			}
+		}
 	default:
 		return nil, fmt.Errorf("byTag: wrong argument type %T", in)
 	}
@@ -690,8 +919,7 @@ func byTag(in interface{}) (map[string][]interface{}, error) {
 // contains is a function that have reverse arguments of "in" and is designed to
 // be used as a pipe instead of a function:
 //
-// 		{{ l | contains "thing" }}
-//
+//	{{ l | contains "thing" }}
 func contains(v, l interface{}) (bool, error) {
 	return in(l, v)
 }
@@ -714,6 +942,19 @@ func containsSomeFunc(retTrue, invert bool) func([]interface{}, interface{}) (bo
 		}
 		return retTrue, nil
 	}
+}
+
+// mergeMap is used to merge two maps
+func mergeMap(dstMap map[string]interface{}, srcMap map[string]interface{}, args ...func(*mergo.Config)) (map[string]interface{}, error) {
+	if err := mergo.Map(&dstMap, srcMap, args...); err != nil {
+		return nil, err
+	}
+	return dstMap, nil
+}
+
+// mergeMapWithOverride is used to merge two maps with dstMap overriding vaules in srcMap
+func mergeMapWithOverride(dstMap map[string]interface{}, srcMap map[string]interface{}) (map[string]interface{}, error) {
+	return mergeMap(dstMap, srcMap, mergo.WithOverride)
 }
 
 // explode is used to expand a list of keypairs into a deeply-nested hash.
@@ -739,7 +980,7 @@ func explodeHelper(m map[string]interface{}, k string, v interface{}, p string) 
 		}
 		nest, ok := m[top].(map[string]interface{})
 		if !ok {
-			return fmt.Errorf("not a map: %q: %q already has value %q", p, top, m[top])
+			return fmt.Errorf("not a map: %q: %q already has a non-map value", p, top)
 		}
 		return explodeHelper(nest, key, v, k)
 	}
@@ -849,24 +1090,22 @@ func indent(spaces int, s string) (string, error) {
 // loop will return a goroutine that begins at the first parameter and loops
 // up to but not including the second parameter.
 //
-//    // Prints 0 1 2 3 4
-// 		for _, i := range loop(5) {
-// 			print(i)
-// 		}
+//	   // Prints 0 1 2 3 4
+//			for _, i := range loop(5) {
+//				print(i)
+//			}
 //
-//    // Prints 5 6 7
-// 		for _, i := range loop(5, 8) {
-// 			print(i)
-// 		}
-//
+//	   // Prints 5 6 7
+//			for _, i := range loop(5, 8) {
+//				print(i)
+//			}
 func loop(ifaces ...interface{}) (<-chan int64, error) {
-
 	to64 := func(i interface{}) (int64, error) {
 		v := reflect.ValueOf(i)
 		switch v.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32,
 			reflect.Int64:
-			return int64(v.Int()), nil
+			return v.Int(), nil
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
 			reflect.Uint64:
 			return int64(v.Uint()), nil
@@ -913,6 +1152,21 @@ func join(sep string, a []string) (string, error) {
 	return strings.Join(a, sep), nil
 }
 
+// trim is a version of strings.Trim that can be piped
+func trim(cutset string, s string) (string, error) {
+	return strings.Trim(s, cutset), nil
+}
+
+// trimPrefix is a version of strings.TrimPrefix that can be piped
+func trimPrefix(prefix string, s string) (string, error) {
+	return strings.TrimPrefix(s, prefix), nil
+}
+
+// trimSuffix is a version of strings.TrimSuffix that can be piped
+func trimSuffix(suffix string, s string) (string, error) {
+	return strings.TrimSuffix(s, suffix), nil
+}
+
 // TrimSpace is a version of strings.TrimSpace that can be piped
 func trimSpace(s string) (string, error) {
 	return strings.TrimSpace(s), nil
@@ -931,13 +1185,13 @@ func parseBool(s string) (bool, error) {
 	return result, nil
 }
 
-// parseFloat parses a string into a base 10 float
+// parseFloat parses a string into a floating-point number with 64-bit precision
 func parseFloat(s string) (float64, error) {
 	if s == "" {
 		return 0.0, nil
 	}
 
-	result, err := strconv.ParseFloat(s, 10)
+	result, err := strconv.ParseFloat(s, 64)
 	if err != nil {
 		return 0, errors.Wrap(err, "parseFloat")
 	}
@@ -1050,7 +1304,7 @@ func plugin(name string, args ...string) (string, error) {
 // replaceAll replaces all occurrences of a value in a string with the given
 // replacement value.
 func replaceAll(f, t, s string) (string, error) {
-	return strings.Replace(s, f, t, -1), nil
+	return strings.ReplaceAll(s, f, t), nil
 }
 
 // regexReplaceAll replaces all occurrences of a regular expression with
@@ -1080,6 +1334,26 @@ func split(sep, s string) ([]string, error) {
 		return []string{}, nil
 	}
 	return strings.Split(s, sep), nil
+}
+
+// splitToMap is a version of strings.Split which splits a second time for each
+// item in the slice generated from the first split, building a map
+func splitToMap(sep1, sep2, s string) (map[string]string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		emptyMap := make(map[string]string)
+		return emptyMap, nil
+	}
+	s1 := strings.Split(s, sep1)
+	m := make(map[string]string, len(s1))
+	for i := range s1 {
+		k, v, f := strings.Cut(s1[i], sep2)
+		if !f {
+			continue
+		}
+		m[k] = v
+	}
+	return m, nil
 }
 
 // timestamp returns the current UNIX timestamp in UTC. If an argument is
@@ -1115,7 +1389,7 @@ func toJSON(i interface{}) (string, error) {
 
 // toJSONPretty converts the given structure into a deeply nested pretty JSON
 // string.
-func toJSONPretty(m map[string]interface{}) (string, error) {
+func toJSONPretty(m interface{}) (string, error) {
 	result, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return "", errors.Wrap(err, "toJSONPretty")
@@ -1136,7 +1410,7 @@ func toUnescapedJSON(i interface{}) (string, error) {
 
 // toUnescapedJSONPretty converts the given structure into a deeply nested pretty JSON
 // string without HTML escaping.
-func toUnescapedJSONPretty(m map[string]interface{}) (string, error) {
+func toUnescapedJSONPretty(m interface{}) (string, error) {
 	buf := &bytes.Buffer{}
 	encoder := json.NewEncoder(buf)
 	encoder.SetEscapeHTML(false)
@@ -1149,7 +1423,7 @@ func toUnescapedJSONPretty(m map[string]interface{}) (string, error) {
 
 // toTitle converts the given string (usually by a pipe) to titlecase.
 func toTitle(s string) (string, error) {
-	return strings.Title(s), nil
+	return cases.Title(language.Und, cases.NoLower).String(s), nil
 }
 
 // toUpper converts the given string (usually by a pipe) to uppercase.
@@ -1158,7 +1432,7 @@ func toUpper(s string) (string, error) {
 }
 
 // toYAML converts the given structure into a deeply nested YAML string.
-func toYAML(m map[string]interface{}) (string, error) {
+func toYAML(m interface{}) (string, error) {
 	result, err := yaml.Marshal(m)
 	if err != nil {
 		return "", errors.Wrap(err, "toYAML")
@@ -1167,13 +1441,13 @@ func toYAML(m map[string]interface{}) (string, error) {
 }
 
 // toTOML converts the given structure into a deeply nested TOML string.
-func toTOML(m map[string]interface{}) (string, error) {
+func toTOML(m interface{}) (string, error) {
 	buf := bytes.NewBuffer([]byte{})
 	enc := toml.NewEncoder(buf)
 	if err := enc.Encode(m); err != nil {
 		return "", errors.Wrap(err, "toTOML")
 	}
-	result, err := ioutil.ReadAll(buf)
+	result, err := io.ReadAll(buf)
 	if err != nil {
 		return "", errors.Wrap(err, "toTOML")
 	}
@@ -1535,20 +1809,35 @@ func denied(...string) (string, error) {
 // pathInSandbox returns an error if the provided path doesn't fall within the
 // sandbox or if the file can't be evaluated (missing, invalid symlink, etc.)
 func pathInSandbox(sandbox, path string) error {
-	if sandbox != "" {
-		s, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		s, err = filepath.Rel(sandbox, s)
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(s, "..") {
-			return fmt.Errorf("'%s' is outside of sandbox", path)
-		}
+	_, err := resolveSandboxedPath(sandbox, path)
+	return err
+}
+
+func resolveSandboxedPath(sandbox, path string) (string, error) {
+	if sandbox == "" {
+		return filepath.Clean(path), nil
 	}
-	return nil
+
+	// Clean and resolve symlinks for both paths
+	sandboxResolved, err := filepath.EvalSymlinks(filepath.Clean(sandbox))
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve sandbox path: %w", err)
+	}
+	targetResolved, err := filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve target path: %w", err)
+	}
+
+	// Check containment
+	rel, err := filepath.Rel(sandboxResolved, targetResolved)
+	if err != nil {
+		return "", fmt.Errorf("failed to get relative path: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("'%s' is outside of sandbox", path)
+	}
+
+	return targetResolved, nil
 }
 
 // sockaddr wraps go-sockaddr templating
@@ -1572,6 +1861,182 @@ func sha256Hex(item string) (string, error) {
 // md5sum returns the md5 hash of a string
 func md5sum(item string) (string, error) {
 	return fmt.Sprintf("%x", md5.Sum([]byte(item))), nil
+}
+
+// hmacSHA256Hex returns the HMAC-SHA256 hash in hexadecimal format of the
+// given message by using the provided key
+func hmacSHA256Hex(message, key string) (string, error) {
+	h := hmac.New(sha256.New, []byte(key))
+	h.Write([]byte(message))
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// writeToFile writes the content to a file with permissions, username (or UID), group name (or GID),
+// and optional flags to select appending mode or add a newline.
+//
+// The username and group name fields can be left blank to default to the current user and group.
+//
+// For example:
+//
+//	key "my/key/path" | writeToFile "/my/file/path.txt" "" "" "0644"
+//	key "my/key/path" | writeToFile "/my/file/path.txt" "100" "1000" "0644"
+//	key "my/key/path" | writeToFile "/my/file/path.txt" "my-user" "my-group" "0644"
+//	key "my/key/path" | writeToFile "/my/file/path.txt" "my-user" "my-group" "0644" "append"
+//	key "my/key/path" | writeToFile "/my/file/path.txt" "my-user" "my-group" "0644" "append,newline"
+func writeToFile(path, username, groupName, permissions string, args ...string) (string, error) {
+	// Parse arguments
+	flags := ""
+	if len(args) == 2 {
+		flags = args[0]
+	}
+	content := args[len(args)-1]
+
+	p_u, err := strconv.ParseUint(permissions, 8, 32)
+	if err != nil {
+		return "", err
+	}
+	perm := os.FileMode(p_u)
+
+	// Validate the write path to prevent symlink redirection attacks.
+	//
+	// os.Lstat does not follow the final path component, so it reveals whether
+	// that component is itself a symlink. We check both the immediate parent
+	// directory and the final file component:
+	//   - parent directory symlink: e.g. /secrets -> /attacker/ redirects the
+	//     write to /attacker/cert.key.
+	//   - final component symlink: e.g. /secrets/cert.key -> /etc/backdoor
+	//     overwrites an unintended file.
+	// Note: symlinks in ancestor directories above the direct parent are not
+	// checked here because writeToFile has no sandbox boundary to enforce, and
+	// checking every ancestor would produce false positives for OS-managed
+	// symlinks (e.g. /var -> /private/var on macOS).
+	cleanPath := filepath.Clean(path)
+	dirPath := filepath.Dir(cleanPath)
+
+	if _, err := os.Stat(dirPath); os.IsNotExist(err) {
+		if err := os.MkdirAll(dirPath, os.ModePerm); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	}
+
+	dirInfo, err := os.Lstat(dirPath)
+	if err != nil {
+		return "", fmt.Errorf("writeToFile: failed to stat directory %q: %w", dirPath, err)
+	}
+	if dirInfo.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("writeToFile: refusing to write through symlinked directory in path %q", path)
+	}
+
+	resolvedPath := filepath.Join(dirPath, filepath.Base(cleanPath))
+	fi, lErr := os.Lstat(resolvedPath)
+	if lErr != nil && !os.IsNotExist(lErr) {
+		return "", fmt.Errorf("writeToFile: failed to stat %q: %w", resolvedPath, lErr)
+	}
+	if lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("writeToFile: refusing to write to symlink %q", path)
+	}
+
+	// Write to file. O_NOFOLLOW makes the open fail if the final path component
+	// is a symlink, closing the TOCTOU window between the symlink pre-check
+	// above and the open below (no-op on Windows, which lacks O_NOFOLLOW).
+	var f *os.File
+	shouldAppend := strings.Contains(flags, "append")
+	shouldPreserveOnEmpty := strings.Contains(flags, "preserve_on_empty")
+
+	// When preserve_on_empty is set and content is empty, open the file
+	// without O_TRUNC to preserve existing content (VAULT-38287).
+	// The newline flag is intentionally not applied when content is empty and
+	// preserve_on_empty is set — a "\n"-only write should not bypass the guard.
+	// In all cases we open via O_NOFOLLOW so the fd-based chown/chmod below
+	// remains protected against symlink races.
+	preserveContent := shouldPreserveOnEmpty && content == "" &&
+		func() bool {
+			existing, err := os.ReadFile(resolvedPath)
+			return err == nil && len(existing) > 0
+		}()
+
+	if shouldAppend {
+		f, err = os.OpenFile(resolvedPath, os.O_APPEND|os.O_WRONLY|os.O_CREATE|openNoFollow, perm)
+		if err != nil {
+			return "", err
+		}
+	} else if preserveContent {
+		// Open without O_TRUNC — content stays intact, fd used for chown/chmod.
+		f, err = os.OpenFile(resolvedPath, os.O_RDWR|openNoFollow, perm)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		f, err = os.OpenFile(resolvedPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC|openNoFollow, perm)
+		if err != nil {
+			return "", err
+		}
+	}
+	defer f.Close()
+
+	if !preserveContent {
+		writingContent := []byte(content)
+		shouldAddNewLine := strings.Contains(flags, "newline")
+		if shouldAddNewLine {
+			writingContent = append(writingContent, []byte("\n")...)
+		}
+		if _, err = f.Write(writingContent); err != nil {
+			return "", err
+		}
+	}
+
+	// Change ownership and permissions
+	var uid int
+	var gid int
+	if err != nil {
+		return "", err
+	}
+
+	if username == "" {
+		uid = os.Getuid()
+	} else {
+		var convErr error
+		u, err := user.Lookup(username)
+		if err != nil {
+			// Check if username string is already a UID
+			uid, convErr = strconv.Atoi(username)
+			if convErr != nil {
+				return "", err
+			}
+		} else {
+			uid, _ = strconv.Atoi(u.Uid)
+		}
+	}
+
+	if groupName == "" {
+		gid = os.Getgid()
+	} else {
+		var convErr error
+		g, err := user.LookupGroup(groupName)
+		if err != nil {
+			gid, convErr = strconv.Atoi(groupName)
+			if convErr != nil {
+				return "", err
+			}
+		} else {
+			gid, _ = strconv.Atoi(g.Gid)
+		}
+	}
+
+	// Operate on the open file descriptor so ownership and permissions always
+	// target the file we opened, even if the path is swapped after the open.
+	if username != "" || groupName != "" {
+		if err = f.Chown(uid, gid); err != nil {
+			return "", err
+		}
+	}
+	if err = f.Chmod(perm); err != nil {
+		return "", err
+	}
+
+	return "", nil
 }
 
 func spewSdump(args ...interface{}) (string, error) {

@@ -1,3 +1,446 @@
+# 123.4.6
+
+IMPROVEMENTS:
+* Revert "Prepare release 0.31.1" [GH-2201](https://github.com/hashicorp/consul-template/pull/2201)
+* Revert "Prepare release 123.1.0" [GH-2203](https://github.com/hashicorp/consul-template/pull/2203)
+* build(deps): bump github.com/go-jose/go-jose/v4 from 4.1.4 to 4.1.6 [GH-2199](https://github.com/hashicorp/consul-template/pull/2199)
+* deps: bump golang.org/x/net to v0.62.0 (GO-2026-6860, GO-2026-6866) [GH-2208](https://github.com/hashicorp/consul-template/pull/2208)
+* Revert "Prepare release 123.1.1" [GH-2207](https://github.com/hashicorp/consul-template/pull/2207)
+* [Testing]Prepare release 123.1.2 [GH-2214](https://github.com/hashicorp/consul-template/pull/2214)
+* Revert "[Testing]Prepare release 123.1.2" [GH-2215](https://github.com/hashicorp/consul-template/pull/2215)
+
+BUG FIXES:
+* Fix CI apt install step and upgrade gorilla/websocket for GO-2026-6278 [GH-2218](https://github.com/hashicorp/consul-template/pull/2218)
+
+# 123.4.3
+
+IMPROVEMENTS:
+* Revert "Prepare release 0.31.1" [GH-2201](https://github.com/hashicorp/consul-template/pull/2201)
+* Revert "Prepare release 123.1.0" [GH-2203](https://github.com/hashicorp/consul-template/pull/2203)
+* build(deps): bump github.com/go-jose/go-jose/v4 from 4.1.4 to 4.1.6 [GH-2199](https://github.com/hashicorp/consul-template/pull/2199)
+* deps: bump golang.org/x/net to v0.62.0 (GO-2026-6860, GO-2026-6866) [GH-2208](https://github.com/hashicorp/consul-template/pull/2208)
+* Revert "Prepare release 123.1.1" [GH-2207](https://github.com/hashicorp/consul-template/pull/2207)
+* [Testing]Prepare release 123.1.2 [GH-2214](https://github.com/hashicorp/consul-template/pull/2214)
+* Revert "[Testing]Prepare release 123.1.2" [GH-2215](https://github.com/hashicorp/consul-template/pull/2215)
+
+BUG FIXES:
+* Fix CI apt install step and upgrade gorilla/websocket for GO-2026-6278 [GH-2218](https://github.com/hashicorp/consul-template/pull/2218)
+
+# 123.1.4
+
+IMPROVEMENTS:
+* Revert "Prepare release 0.31.1" [GH-2201](https://github.com/hashicorp/consul-template/pull/2201)
+* Revert "Prepare release 123.1.0" [GH-2203](https://github.com/hashicorp/consul-template/pull/2203)
+* build(deps): bump github.com/go-jose/go-jose/v4 from 4.1.4 to 4.1.6 [GH-2199](https://github.com/hashicorp/consul-template/pull/2199)
+* deps: bump golang.org/x/net to v0.62.0 (GO-2026-6860, GO-2026-6866) [GH-2208](https://github.com/hashicorp/consul-template/pull/2208)
+* Revert "Prepare release 123.1.1" [GH-2207](https://github.com/hashicorp/consul-template/pull/2207)
+* [Testing]Prepare release 123.1.2 [GH-2214](https://github.com/hashicorp/consul-template/pull/2214)
+* Revert "[Testing]Prepare release 123.1.2" [GH-2215](https://github.com/hashicorp/consul-template/pull/2215)
+
+# 0.43.1
+
+IMPROVEMENTS:
+* security: Bump Go to v1.26.10 to fix CVE-2026-111943, CVE-2026-78663, CVE-2026-78669 [GH-2196](https://github.com/hashicorp/consul-template/pull/2196)
+* security: Bump golang.org/x/net to v0.60.0 [GH-2196](https://github.com/hashicorp/consul-template/pull/2196)
+* security: Bump Go to v1.26.8 [GH-2194](https://github.com/hashicorp/consul-template/pull/2194)
+* signals: add aix build constraint and SIGVTALRM [GH-2193](https://github.com/hashicorp/consul-template/pull/2193)
+
+# 0.43.0
+
+IMPROVEMENTS:
+* security: fix Vault KV v2 secret redaction bypass in template errors [GH-2184](https://github.com/hashicorp/consul-template/pull/2184)
+* vault: Introduce a `tls.Config` field on `VaultConfig` [GH-2168](https://github.com/hashicorp/consul-template/pull/2168)
+* security: Bump golang.org/x/crypto to v0.56.0 to fix CVE-2026-56855, CVE-2026-78662, and CVE-2026-56854 [GH-2186](https://github.com/hashicorp/consul-template/pull/2186)
+* security: Bump golang.org/x/text to v0.41.0 to fix CVE-2026-56852 [GH-2186](https://github.com/hashicorp/consul-template/pull/2186)
+* security: Bump golang.org/x/net to v0.57.0 to fix CVE-2026-46600 [GH-2186](https://github.com/hashicorp/consul-template/pull/2186)
+* security: Bump Go to v1.26.8 to fix CVE-2026-39822 [GH-2192](https://github.com/hashicorp/consul-template/pull/2192)
+
+BUG FIXES:
+* dependency: fix runaway credential creation on renewal failure [GH-2166](https://github.com/hashicorp/consul-template/pull/2166)
+* template: preserve existing file when `writeToFile` receives empty content [GH-2167](https://github.com/hashicorp/consul-template/pull/2167)
+
+# 0.42.1
+
+IMPROVEMENTS:
+* cve: fix path redirection and unintended file overwrite in `writeToFile` helper through symlink attack [GH-2156](https://github.com/hashicorp/consul-template/pull/2156)
+* update: go version to 1.26.4 [GH-2155](https://github.com/hashicorp/consul-template/pull/2155)
+* update: Bump github.com/hashicorp/consul/api v1.34.0 to 1.34.4 [GH-2155](https://github.com/hashicorp/consul-template/pull/2155)
+
+# 0.42.0
+
+IMPROVEMENTS:
+* update: go version to 1.26.2 [GH-2144](https://github.com/hashicorp/consul-template/pull/2144)
+* cve: fix sandbox path bypass in file helper through symlink attack [GH-2143](https://github.com/hashicorp/consul-template/pull/2143)
+* nomadVar: return map values instead of pointers when reading map items [GH-2133](https://github.com/hashicorp/consul-template/pull/2133)
+* update: Bump github.com/go-jose/go-jose/v4 from 4.1.1 to 4.1.4 [GH-2146](https://github.com/hashicorp/consul-template/pull/2146)
+
+BUG FIXES:
+* fix: Ensure initialization occurs before value assignments in Scratch methods [GH-2125](https://github.com/hashicorp/consul-template/pull/2125)
+* fix: send err back to fetch to trigger backoff retry [GH-2136](https://github.com/hashicorp/consul-template/pull/2136)
+
+# 0.41.4
+
+IMPROVEMENTS:
+* Add support for Consul's imported services API via `importedServices` template function [GH-2107](https://github.com/hashicorp/consul-template/pull/2120)
+
+# 0.41.3
+
+IMPROVEMENTS:
+* Distinguish templates with identical contents but different destinations or sources [GH-2096](https://github.com/hashicorp/consul-template/pull/2096)
+* upgrade go version to latest patch (1.25.3) to fix CVE-2025-47910 [GH-2103](https://github.com/hashicorp/consul-template/pull/2103)
+
+BUG FIXES:
+* fix(config): handle empty regex matches in ParseTemplateConfig - fixes SECVULN-14566 [GH-2099](https://github.com/hashicorp/consul-template/pull/2099)
+
+# 0.41.2 (September 19, 2025)
+
+IMPROVEMENTS:
+* Enhance File Sandbox Security [GH-2083](https://github.com/hashicorp/consul-template/pull/2083)
+* update: go version to 1.25 [GH-2089](https://github.com/hashicorp/consul-template/pull/2089)
+
+# 0.41.0 (June 5, 2025)
+
+IMPROVEMENTS:
+* feat: Pre-compute Sprig template functions during package init [GH-2052](https://github.com/hashicorp/consul-template/pull/2052)
+* update: go version to 1.24.3 [GH-2063](https://github.com/hashicorp/consul-template/pull/2063)
+* security: go-jose/v4 to v4.1.0 to fix CVE-2025-27144 [GH-2063](https://github.com/hashicorp/consul-template/pull/2063)
+* update: github.com/hashicorp/consul/api to v1.32.1 [GH-2063](https://github.com/hashicorp/consul-template/pull/2063)
+* update: github.com/hashicorp/vault/api to v1.16.0 [GH-2063](https://github.com/hashicorp/consul-template/pull/2063)
+
+BUG FIXES:
+* fix: timeout issues for list.peerings [GH-2042](https://github.com/hashicorp/consul-template/pull/2042)
+* fix: use 3.21 instead of latest for alpine in Dockerfile [GH-2064](https://github.com/hashicorp/consul-template/pull/2064)
+
+# 0.40.0 (February 14, 2025)
+
+IMPROVEMENTS:
+* Bump github.com/hashicorp/go-retryablehttp from v0.7.2 to v0.7.7 due to CVE [GH-1967](https://github.com/hashicorp/consul-template/pull/1967)
+* Bump golang.org/x/net to v0.34.0 from v0.24.0 [GH-2017](https://github.com/hashicorp/consul-template/pull/2017)
+* Bump golang.org/x/crypto to v0.32.0 from v0.22.0 [GH-2017](https://github.com/hashicorp/consul-template/pull/2017)
+* Bump golang.org/x/sys to v0.29.0 from v0.20.0 [GH-2017](https://github.com/hashicorp/consul-template/pull/2017)
+* Bump golang.org/x/text to v0.21.0 from v0.14.0 [GH-2017](https://github.com/hashicorp/consul-template/pull/2017)
+* Add support for the Vault KV subkeys API path [GH-2016](https://github.com/hashicorp/consul-template/pull/2016)
+
+REPO MAINTENANCE:
+* Update code owner file [GH-2006](https://github.com/hashicorp/consul-template/pull/2006)
+
+BUG FIXES:
+* Add quiescence run flag to avoid render loops among multiple templates [GH-2010](https://github.com/hashicorp/consul-template/pull/2010)
+
+# 0.39.1 (July 16, 2024)
+
+IMPROVEMENTS:
+* Enhance pkiCert template to return full CA chain [[GH-1962](https://github.com/hashicorp/consul-template/pull/1962)]
+
+# 0.39.0 (June 20, 2024)
+
+NEW FEATURES:
+* Add support for support for sameness groups [[GH-1899](https://github.com/hashicorp/consul-template/pull/1899)]
+
+# 0.38.1 (June 6, 2024)
+
+IMPROVEMENTS:
+* Return expanded list for exportedServices instead of wildcard from configuration entry [[GH-1948](https://github.com/hashicorp/consul-template/pull/1948)]
+
+BUG FIXES:
+* Return the correct value for exportedServices when called multiple times with different partitions [[GH-1949](https://github.com/hashicorp/consul-template/pull/1949)]
+
+# 0.38.0 (June 3, 2024)
+
+NEW FEATURES:
+* Add support for listing Consul partitions [[GH-1940](https://github.com/hashicorp/consul-template/pull/1940)]
+* Add support for listing exported services in a Consul partition [[GH-1940](https://github.com/hashicorp/consul-template/pull/1940)]
+* Add support for grouping Consul services by port [[GH-1939](https://github.com/hashicorp/consul-template/pull/1939)]
+
+# 0.37.6 (May 6, 2024)
+BUG FIXES:
+* Fix shimkv2 concatenation [GH-1921]https://github.com/hashicorp/consul-template/pull/1921/
+
+# 0.37.5 (April 30, 2024)
+IMPROVEMENTS:
+* Formatting changes [GH-1901]https://github.com/hashicorp/consul-template/pull/1901
+* Use lifespan instead of duration when calculating TTL for PKI certificate renewal [GH-1865]https://github.com/hashicorp/consul-template/pull/1865
+* PKI Certificate renewal time can be configured using the VaultLeaseRenewal threshold value [GH-1908]https://github.com/hashicorp/consul-template/pull/1908
+
+BUG FIXES:
+* Fix linters [GH-1902]https://github.com/hashicorp/consul-template/pull/1902
+
+
+# 0.37.4 (March 27, 2024)
+IMPROVEMENTS:
+* Add a `ServerErrCh` to the runner that that will surface server errors back to the caller. [GH-1897](https://github.com/hashicorp/consul-template/pull/1897)
+
+BUG FIXES:
+* Fixed a goroutine leak where dependencies could be added after a runner stops. [GH-1898](https://github.com/hashicorp/consul-template/pull/1898)
+
+# 0.37.3 (Unreleased)
+Version 0.37.3 includes all the changes in 0.37.4 but was not officially released.
+
+# 0.37.2 (March 8, 2024)
+IMPROVEMENTS:
+* Add ability to set custom render and reader functions to control behaviour writing and reading files. [GH-1876](https://github.com/hashicorp/consul-template/pull/1876)
+
+# 0.37.1 (February 26, 2024)
+BUG FIXES:
+* Fix `peer` not being a part of `String` function in `health_service.go`.
+* Fix flaky ENT test cases [NET-7377](https://hashicorp.atlassian.net/browse/NET-7377).
+
+# 0.37.0 (February 20, 2024)
+
+NEW FEATURES:
+* Add support for listing Consul peers [NET-6966](https://hashicorp.atlassian.net/browse/NET-6966)
+* Add ENT test cases such that all unit tests could run on different combinations of namespace and partition [NET-7377](https://hashicorp.atlassian.net/browse/NET-7377)
+
+BUG FIXES:
+* Fetch services query not overriding opts correctly [NET-7571](https://hashicorp.atlassian.net/browse/NET-7571)
+* All consul resources which support namespace and partition should also have namespace and partition in the key represented by `String` function.[NET-7571](https://hashicorp.atlassian.net/browse/NET-7571)
+* Consul-template now correctly renders KVv2 secrets with `delete_version_after` set [NET-3777](https://hashicorp.atlassian.net/browse/NET-3777)
+
+## v0.36.0 (January 3, 2024)
+
+IMPROVEMENTS:
+* Support for namespaces, partitions in consul endpoints. [GH-1842](https://github.com/hashicorp/consul-template/pull/1842)
+* Bump github.com/go-jose/go-jose/v3 from 3.0.0 to 3.0.1. [GH-1843](https://github.com/hashicorp/consul-template/pull/1843)
+* Bump golang.org/x/crypto from 0.14.0 to 0.17.0. [GH-1858](https://github.com/hashicorp/consul-template/pull/1858)
+* Add Vault transport configuration option for `MaxConnsPerHost`. [GH-1858](https://github.com/hashicorp/consul-template/pull/1858)
+
+## v0.35.0 (November 7, 2023)
+
+NEW FEATURES:
+* Add alpha support for Consul namespaces/partitions/peering. [GH-1822](https://github.com/hashicorp/consul-template/pull/1822)
+
+IMPROVEMENTS:
+* Bump golang.org/x/text from 0.13.0 to 0.14.0. [GH-1830](https://github.com/hashicorp/consul-template/pull/1830)
+* Bump golang.org/x/sys from 0.13.0 to 0.14.0. [GH-1829](https://github.com/hashicorp/consul-template/pull/1829)
+* Bump github.com/hashicorp/consul/sdk from 0.14.1 to 0.15.0. [GH-1826](https://github.com/hashicorp/consul-template/pull/1826)
+* Bump github.com/hashicorp/consul/api from 1.25.1 to 1.26.1. [GH-1827](https://github.com/hashicorp/consul-template/pull/1827)
+
+## v0.34.0 (October 11, 2023)
+
+IMPROVEMENTS:
+* Refactor deprecated Vault calls. [GH-1768](https://github.com/hashicorp/consul-template/pull/1768)
+* Remove explicit math/rand seed. [GH-1793](https://github.com/hashicorp/consul-template/pull/1793)
+* Bump github.com/hashicorp/vault/api/auth/kubernetes from 0.4.1 to 0.5.0. [GH-1805](https://github.com/hashicorp/consul-template/pull/1805)
+* Bump go version from 1.20 to 1.21. [GH-1819](https://github.com/hashicorp/consul-template/pull/1819)
+* Bump golang.org/x/text from 0.11.0 to 0.13.0. [GH-1802](https://github.com/hashicorp/consul-template/pull/1802)
+* Bump golang.org/x/sys from 0.11.0 to 0.13.0. [GH-1816](https://github.com/hashicorp/consul-template/pull/1816)
+* Bump github.com/hashicorp/consul/api from 1.23.0 to 1.25.1. [GH-1787](https://github.com/hashicorp/consul-template/pull/1787) [GH-1815](https://github.com/hashicorp/consul-template/pull/1815)
+* Bump github.com/hashicorp/vault/api from 1.9.2 to 1.10.0. [GH-1806](https://github.com/hashicorp/consul-template/pull/1806)
+* Bump golangci/golangci-lint-action from 3.6.0 to 3.7.0. [GH-1812](https://github.com/hashicorp/consul-template/pull/1812)
+* add golangci-lint. [GH-1773](https://github.com/hashicorp/consul-template/pull/1773) [GH-1774](https://github.com/hashicorp/consul-template/pull/1774/files)
+
+## v0.33.0 (August 9, 2023)
+
+IMPROVEMENTS:
+* Add support for setting Vault CA from VAULT_CACERT_BYTES. [GH-1782](https://github.com/hashicorp/consul-template/pull/1782)
+* Add CLI support for exec env configs. [GH-1761](https://github.com/hashicorp/consul-template/pull/1761)
+* Add function for HMAC SHA256. [GH-1760](https://github.com/hashicorp/consul-template/pull/1760)
+* Bump go version from 1.19 to 1.20. [GH-1783](https://github.com/hashicorp/consul-template/pull/1783)
+* Bump hashicorp/consul/api from 1.13.0 to 1.23.0. [GH-1781](https://github.com/hashicorp/consul-template/pull/1781) & [GH-1758](https://github.com/hashicorp/consul-template/pull/1758)
+* Bump BurntSushi/toml from 1.2.1 to 1.3.2. [GH-1766](https://github.com/hashicorp/consul-template/pull/1766)
+* Bump golang.org/x/sys from 0.10.0 to 0.11.0. [GH-1788](https://github.com/hashicorp/consul-template/pull/1788)
+* Bump golang.org/x/net from 0.12.0 to 0.13.0. [GH-1784](https://github.com/hashicorp/consul-template/pull/1784)
+* Bump golang.org/x/text from 0.7.0 to 0.10.0. [GH-1763](https://github.com/hashicorp/consul-template/pull/1763)
+* Bump stretchr/testify from 1.8.2 to 1.8.4. [GH-1757](https://github.com/hashicorp/consul-template/pull/1757)
+* Bump hashicorp/vault/api/auth/kubernetes from 0.3.0 to 0.4.1. [GH-1755](https://github.com/hashicorp/consul-template/pull/1755)
+
+REPO MAINTENANCE:
+* Code quality fixes and various lint improvements. [GH-1762](https://github.com/hashicorp/consul-template/pull/1762)
+
+
+## v0.32.0 (May 18, 2023)
+
+IMPROVEMENTS:
+* Add support for Vault agent environment variables. [GH-1741](https://github.com/hashicorp/consul-template/pull/1741)
+* Upgrade hashicorp/vault/api from 1.8.2 to 1.9.1. [GH-1743](https://github.com/hashicorp/consul-template/pull/1743)
+
+REPO MAINTENANCE:
+* remove repo-specific codeql action, in favor of centralized job. [GH-1740](https://github.com/hashicorp/consul-template/pull/1740/files)
+
+
+## v0.31.0 (Apr 06, 2023)
+
+IMPROVEMENTS:
+
+* Added `ExtFuncMap` to allow external functions to be passed to the template. This gives users ability to add functions to the library and selective opaque existing ones. [1708](https://github.com/hashicorp/consul-template/pull/1708)
+* Vault: add new configuration option `vault-client-user-agent`, when set consul-template will use the set `User-Agent` when making requests to vault. This change is being made as part of a broader effort for Vault Agent to send its version as part of a User-Agent string in requests to Vault. Agent will then consume the latest version of consul-template, then use this new config to set the correct `User-Agent`. [GH-1725](https://github.com/hashicorp/consul-template/pull/1725)
+* Upgrade golang.org/x/net from 0.4.0 to 0.7.0. [GH-1711](https://github.com/hashicorp/consul-template/pull/1711)
+* Upgrade Sprig from v2 to v3. [GH-1699](https://github.com/hashicorp/consul-template/pull/1699/files)
+* Upgrage github.com/stretchr/testify from 1.8.1 to 1.8.2 [1726](https://github.com/hashicorp/consul-template/pull/1726)
+* Add copyright headers to file for compliance. [GH-1721](https://github.com/hashicorp/consul-template/pull/1721)
+* Improve use of inclusive language [GH-1731](https://github.com/hashicorp/consul-template/pull/1731)
+
+## v0.30.0 (Jan 09, 2023)
+
+IMPROVEMENTS:
+* option to exit with an error upon failure to look up data (instead of blocking and waiting for it). [[GH-1695](https://github.com/hashicorp/consul-template/pull/1695), [GH-1637](https://github.com/hashicorp/consul-template/issues/1637)]
+* tweak defaults for performance improvements [[GH-1697](https://github.com/hashicorp/consul-template/pull/1697), [GH-1603](https://github.com/hashicorp/consul-template/issues/1603)]
+
+BUG FIXES:
+* properly respect reload/kill configured signals [[GH-1690](https://github.com/hashicorp/consul-template/pull/1690), [GH-1671](https://github.com/hashicorp/consul-template/issues/1671)]
+* Fix 'toTitle' function for a better support for word boundaries and unicode punctuation [[GH-1678](https://github.com/hashicorp/consul-template/pull/1678)]
+
+## v0.29.6 (Nov 30, 2022)
+
+BUG FIXES:
+* Force kill fails to kill the process group in exec mode [[GH-1666](https://github.com/hashicorp/consul-template/issues/1666), [GH-1668](https://github.com/hashicorp/consul-template/pull/1668)]
+* Fix user set in dockerfile [[GH-1662](https://github.com/hashicorp/consul-template/pull/1662)]
+* Module version update to x/text package for CVE-2022-32149, though the CVE didn't impact consul-template [[GH-1655](https://github.com/hashicorp/consul-template/issues/1655)]
+
+IMPROVEMENTS:
+* Update build to use 1.18+ to add template support for continue and break [[GH-1663](https://github.com/hashicorp/consul-template/issues/1663)]
+* Template function 'splitToMap' [[GH-1664](https://github.com/hashicorp/consul-template/pull/1664)]
+* Template function 'mustEnv' [[GH-1657](https://github.com/hashicorp/consul-template/pull/1657)]
+
+## v0.29.5 (Oct 04, 2022)
+
+BUG FIXES:
+* Fix issue with ownership change detection incorrectly indicating a change when a user or group was set but not both [[GH-1652](https://github.com/hashicorp/consul-template/pull/1652)]
+* Fix issue with nomad configuration setup [[GH-1653](https://github.com/hashicorp/consul-template/pull/1653)]
+
+## v0.29.4 (Sept 30, 2022)
+
+BUG FIXES:
+* Fix goroutine leak in vault token watcher on config reload. [[GH-1650](https://github.com/hashicorp/consul-template/issues/1650)]
+
+## v0.29.3 (Sept 30, 2022)
+
+IMPROVEMENTS:
+* Vault token management refactor to increase encapsulation and enable testing. [[GH-1645](https://github.com/hashicorp/consul-template/pull/1645)]
+
+BUG FIXES:
+* Log child process successful exits at INFO level (not ERR). [[GH-1649](https://github.com/hashicorp/consul-template/pull/1649), [GH-1282](https://github.com/hashicorp/consul-template/issues/1282)]
+* Fix reading vault agent token in wrapped format [[GH-1498](https://github.com/hashicorp/consul-template/issues/1498)]
+* Fix issue with transient goroutine leak causing unnecessary memory growth. [[GH-1644](https://github.com/hashicorp/consul-template/pull/1644)]
+* Fix issue with pkiCerts failing if cert file is moved. [[GH-1639](https://github.com/hashicorp/consul-template/pull/1639)]
+
+
+## v0.29.2 (Aug 16, 2022)
+
+IMPROVEMENTS:
+* Nomad services support use of `byTab` template function. [[GH-1594](https://github.com/hashicorp/consul-template/pull/1594)]
+
+BUG FIXES:
+* Fix issue with pkiCert caching certificate based on consul key path. [[GH-1611](https://github.com/hashicorp/consul-template/pull/1611), [GH-1607](https://github.com/hashicorp/consul-template/issues/1607)]
+* Fix issue with setting the reload_signal to an empty string ("") not disabling the reload_signal as documented. [[GH-1610](https://github.com/hashicorp/consul-template/pull/1610), [GH-1428](https://github.com/hashicorp/consul-template/issues/1428), [GH-1442](https://github.com/hashicorp/consul-template/issues/1442)]
+* Limit Setgpid setting to strictly `sh -c` wrapped calls. [[GH-1600](https://github.com/hashicorp/consul-template/pull/1600), [GH-1604](https://github.com/hashicorp/consul-template/issues/1604)]
+* Fix potential for nil pointer dereference in vault config debug output. [[GH-1586](https://github.com/hashicorp/consul-template/issues/1586)]
+
+SECURITY:
+* Filter Vault Secrets from text/template error messages, [CVE-2022-38149](https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-38149). [[GH-1613](https://github.com/hashicorp/consul-template/pull/1613)]
+* Updates dependencies several of which had known CVEs. [[GH-1622](https://github.com/hashicorp/consul-template/pull/1622), [GH-1614](https://github.com/hashicorp/consul-template/issues/1614)]
+
+
+## v0.29.1 (Jun 24, 2022)
+
+IMPROVEMENTS:
+
+* Kubernetets Vault authentication support [[GH-1580](https://github.com/hashicorp/consul-template/pull/1580)]
+* Nomad: add support for querying consistent subset of services [[GH-1579](https://github.com/hashicorp/consul-template/pull/1579)]
+
+BUG FIXES:
+
+* pkiCert now useful, getting the certificate, private key and CA [[GH-1591](https://github.com/hashicorp/consul-template/pull/1591), [1567](https://github.com/hashicorp/consul-template/issues/1567)]
+* fix issue with VaultConfig debug printing [[GH-1587](https://github.com/hashicorp/consul-template/pull/1587)]
+* update crypto package version [[GH-1592](https://github.com/hashicorp/consul-template/pull/1592), [GH-1582](https://github.com/hashicorp/consul-template/issues/1582)]
+* fix sort.Stable sorting [[GH-1578](https://github.com/hashicorp/consul-template/pull/1578)]
+
+
+## v0.29.0 (Apr 20, 2022)
+
+IMPROVEMENTS:
+* Nomad Service Discovery! [[GH-1565](https://github.com/hashicorp/consul-template/pull/1565)]
+* New `pkiCert` template function provides self-caching certificates [[GH-1559](https://github.com/hashicorp/consul-template/pull/1559), [GH-1259](https://github.com/hashicorp/consul-template/issues/1259)]
+* Add string trim template functions [[GH-1558](https://github.com/hashicorp/consul-template/pull/1558), [GH-1544](https://github.com/hashicorp/consul-template/issues/1544)]
+
+BUG FIXES:
+* Fix issue with multiple identical templates using the same path [[GH-1573](https://github.com/hashicorp/consul-template/pull/1573)]
+* Reduce signal processing overhead [[GH-1575](https://github.com/hashicorp/consul-template/pull/1575), [GH-1548](https://github.com/hashicorp/consul-template/issues/1548)]
+* Fix issue with template user/group setting [[GH-1571](https://github.com/hashicorp/consul-template/pull/1571), [GH-1570](https://github.com/hashicorp/consul-template/issues/1570)]
+
+
+## v0.28.1 (Apr 04, 2022)
+
+IMPROVEMENTS:
+* Allow setting template destination file ownership by name (with uid/gid compatibilty) [[GH-1541](https://github.com/hashicorp/consul-template/pull/1541), [GH-1551](https://github.com/hashicorp/consul-template/pull/1551)]
+* better writeToFile user/group ownership behaviors [[GH-1549](https://github.com/hashicorp/consul-template/pull/1549)]
+* configurable lease check wait for non-renewable secrets [[GH-1546](https://github.com/hashicorp/consul-template/pull/1546)]
+
+## v0.28.0 (Mar 04, 2022)
+
+BUG FIXES:
+* Fix issue returning typed nil pointers in template functions [[GH-1535](https://github.com/hashicorp/consul-template/pull/1535), [GH-1418](https://github.com/hashicorp/consul-template/issues/1418)]
+* Support secret write queries w/ an empty write [[GH-1532](https://github.com/hashicorp/consul-template/pull/1532), [GH-1453](https://github.com/hashicorp/consul-template/issues/1453)]
+
+
+IMPROVEMENTS:
+* Add sprig library [[GH-1312](https://github.com/hashicorp/consul-template/pull/1312)]
+* Add option to make template errors non-fatal [[GH-1420](https://github.com/hashicorp/consul-template/pull/1420), [GH-1419](https://github.com/hashicorp/consul-template/issues/1419), [GH-1289](https://github.com/hashicorp/consul-template/issues/1289)]
+* Support for accepting a custom logger for a child process [[GH-1515](https://github.com/hashicorp/consul-template/pull/1515)]
+* Add support for providing Consul ACL Token via a file [[GH-1516](https://github.com/hashicorp/consul-template/pull/1516), [GH-1429](https://github.com/hashicorp/consul-template/issues/1429)]
+* Allow setting user/group ownership of template output [[GH-1531](https://github.com/hashicorp/consul-template/pull/1531), [GH-1497](https://github.com/hashicorp/consul-template/issues/1497), [GH-639](https://github.com/hashicorp/consul-template/issues/639)]
+* Logging to file [[GH-1534](https://github.com/hashicorp/consul-template/pull/1534), [GH-1416](https://github.com/hashicorp/consul-template/issues/1416)]]
+* Support command/exec lists [[GH-1543](https://github.com/hashicorp/consul-template/pull/1543), [GH-1518](https://github.com/hashicorp/consul-template/issues/1518)]
+
+
+## v0.27.2 (Nov 05, 2021)
+
+BUG FIXES:
+* Syslog doesn't work after upgrade to 0.27 [[GH-1523](https://github.com/hashicorp/consul-template/issues/1523), [GH-1529](https://github.com/hashicorp/consul-template/pull/1529)]
+
+## v0.27.1 (Sep 22, 2021)
+
+IMPROVEMENTS:
+* Updated command execution on \*nix systems to call the command directly,
+  without the `sh -c` wrapping shell command, *only* in cases where the command
+  is a single word (no spaces). This allows docker to run in environments (like
+  a minimal docker image) where there is no shell (`sh`). Multi-word commands
+  will continue to use the wrapping shell call.
+  [[GH-1509](https://github.com/hashicorp/consul-template/pull/1509),
+  [GH-1508](https://github.com/hashicorp/consul-template/issues/1508)]
+
+SECURITY:
+* Updated golang.or/x/crypto dependency for CVE-2020-29652. [[GH-1507](https://github.com/hashicorp/consul-template/issues/1507)]
+
+
+## v0.27.0 (Aug 16, 2021)
+
+BREAKING CHANGES:
+* All command execution calls are now made (on \*nix systems) using a shell command call ('/bin/sh -c ...') with [process group](https://man7.org/linux/man-pages/man2/setpgid.2.html) set to ensure all signals are propagated to the called commands. This was done to eliminate the need for parsing the shell command as it was a continual source of bugs. Windows systems currently only support single command calls because of no (known) 'sh -c' equivalent on Windows. [[GH-1496](https://github.com/hashicorp/consul-template/pull/1496), [GH-1494](https://github.com/hashicorp/consul-template/pull/1494)]
+
+IMPROVEMENTS:
+* New Docker Image. Similar to old Alpine image but modernized and simplified [[GH-1481](https://github.com/hashicorp/consul-template/issues/1481), [GH-1484](https://github.com/hashicorp/consul-template/pull/1484)]
+* New, more obvious, log level environment variable [[GH-1383](https://github.com/hashicorp/consul-template/pull/1383)]
+* New 'writeToFile' template function [[GH-1495](https://github.com/hashicorp/consul-template/pull/1495), [GH-1077](https://github.com/hashicorp/consul-template/issues/1077)]
+* New mergeMap and mergeMapWithOverride template functions [[GH-1500](https://github.com/hashicorp/consul-template/pull/1500), [GH-1499](https://github.com/hashicorp/consul-template/issues/1499)].
+
+BUG FIXES:
+* Ignore SIGURG signals by default [[GH-1486](https://github.com/hashicorp/consul-template/issues/1486), [GH-1487](https://github.com/hashicorp/consul-template/pull/1487)]
+* Fix issue with command argument parsing when using sub-shell calls [[GH-1482](https://github.com/hashicorp/consul-template/issues/1482)]
+
+## v0.26.0 (Jun 10, 2021)
+
+BREAKING CHANGES:
+* Docker: We have moved to a new Docker image build pipeline that is creating a simplified image containing only the executable, meant primarily to be used as a base image. If you would like the previous, more complex image back please file an issue. Thanks.
+
+IMPROVEMENTS:
+* Arm CPUs no longer need special builds [[GH-1471](https://github.com/hashicorp/consul-template/pull/1471), [GH-1404](https://github.com/hashicorp/consul-template/issues/1404)]
+* add 'md5sum' template function [[GH-1464](https://github.com/hashicorp/consul-template/pull/1464)]
+* add 'envOrDefault' template function [[GH-1461](https://github.com/hashicorp/consul-template/pull/1461), [GH-829](https://github.com/hashicorp/consul-template/issues/829)]
+* configurable Vault default lease duration [[GH-1446](https://github.com/hashicorp/consul-template/pull/1446), [GH-1445](https://github.com/hashicorp/consul-template/issues/1445)]
+* unescaped JSON template filter functions [[GH-1432](https://github.com/hashicorp/consul-template/pull/1432), [GH-1430](https://github.com/hashicorp/consul-template/issues/1430)]
+* go spew debugging template functions [[GH-1406](https://github.com/hashicorp/consul-template/pull/1406)]
+* add service tagged addresses to health service data [[GH-1400](https://github.com/hashicorp/consul-template/pull/1400), [GH-1398](https://github.com/hashicorp/consul-template/issues/1398)]
+* allow running via Windows Service Control [[GH-1382](https://github.com/hashicorp/consul-template/pull/1382)]
+
+BUG FIXES:
+* fix command shell quoting issue [[GH-1477](https://github.com/hashicorp/consul-template/pull/1477), [GH-1456](https://github.com/hashicorp/consul-template/issues/1456), [GH-1463](https://github.com/hashicorp/consul-template/issues/1463)]
+* rework logging, add tests and fix missing timestamp issue [[GH-1476](https://github.com/hashicorp/consul-template/pull/1476), [GH-1475](https://github.com/hashicorp/consul-template/issues/1475)]
+* fix issue with connect/health services using same cache entry [[GH-1474](https://github.com/hashicorp/consul-template/pull/1474), [GH-1458](https://github.com/hashicorp/consul-template/issues/1458)]
+* fix issue with ownership when perms option is set [[GH-1473](https://github.com/hashicorp/consul-template/pull/1473), [GH-1379](https://github.com/hashicorp/consul-template/issues/1379)]
+* fixes issue with 'secrets' and Vault kv-v2 [[GH-1468](https://github.com/hashicorp/consul-template/pull/1468), [GH-1274](https://github.com/hashicorp/consul-template/issues/1274), [GH-1275](https://github.com/hashicorp/consul-template/issues/1275),  [GH-1462](https://github.com/hashicorp/consul-template/issues/1462)]
+
+
 ## v0.25.2 (Feb 19, 2021)
 
 BREAKING CHANGES:
@@ -179,16 +622,16 @@ BUG FIXES:
 * The indent function no longer panics on negative spaces variable [GH-1127]
 * Fixed an issue that caused `exec` to not be called with multiple templates and `wait` configured [GH-1043]
 * Fixed an issue where Consul Template did not wait for most of a non-renewable secret's lease before attempting to refresh the secret. [GH-1183]
- 
+
 ## v0.19.5 (June 12, 2018)
 
 BUG FIXES:
 
-  * The de-duplication feature was incorrectly calculating the hash of dependency 
-    values over an unstable encoding of the data. This meant that in most cases 
-    the templates were being re-written to KV and on all watching template 
+  * The de-duplication feature was incorrectly calculating the hash of dependency
+    values over an unstable encoding of the data. This meant that in most cases
+    the templates were being re-written to KV and on all watching template
     instances every minimum update time (i.e. `wait { min = X }`). At best this
-    was a lot of wasted work, in some cases it caused 100% CPU usage when template 
+    was a lot of wasted work, in some cases it caused 100% CPU usage when template
     instance leadership was split. [GH-1099, GH-1095]
   * Fixed an issue where we waited unnecessarily for a child process to exit [GH-1101]
 
@@ -311,7 +754,7 @@ BUG FIXES:
 
 BREAKING CHANGES:
 
-  * Retry now has a sane maximum default. Previous versions of Consul Template
+  * Retry now has a maximum default. Previous versions of Consul Template
       would retry indefinitely, potentially allowing the time between retries to
       reach days, months, or years due to the exponential nature. Users wishing
       to use the old behavior should set `max_backoff = 0` in their
@@ -338,7 +781,7 @@ IMPROVEMENTS:
 
 BUG FIXES:
 
-  * Seed the random generator for splay values  
+  * Seed the random generator for splay values
   * Reset retries counter on successful contact [GH-931]
   * Return a nil slice instead of an error for non-existent maps
       [GH-906, GH-932]

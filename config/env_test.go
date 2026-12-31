@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -10,8 +13,6 @@ import (
 )
 
 func TestEnvConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *EnvConfig
@@ -48,8 +49,6 @@ func TestEnvConfig_Copy(t *testing.T) {
 }
 
 func TestEnvConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *EnvConfig
@@ -183,8 +182,6 @@ func TestEnvConfig_Merge(t *testing.T) {
 }
 
 func TestExecConfig_Env(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		c    *EnvConfig
@@ -212,16 +209,16 @@ func TestExecConfig_Env(t *testing.T) {
 		{
 			"allowlist",
 			&EnvConfig{
-				Allowlist: []string{"GOPATH"},
+				Allowlist: []string{"PATH"},
 			},
-			[]string{"GOPATH=" + os.Getenv("GOPATH")},
+			[]string{"PATH=" + os.Getenv("PATH")},
 		},
 		{
 			"allowlist_deprecated",
 			&EnvConfig{
-				AllowlistDeprecated: []string{"GOPATH"},
+				AllowlistDeprecated: []string{"PATH"},
 			},
-			[]string{"GOPATH=" + os.Getenv("GOPATH")},
+			[]string{"PATH=" + os.Getenv("PATH")},
 		},
 		{
 			"denylist",
@@ -248,8 +245,8 @@ func TestExecConfig_Env(t *testing.T) {
 		{
 			"allowlist_denylist",
 			&EnvConfig{
-				Allowlist: []string{"GOPATH"},
-				Denylist:  []string{"GO*"},
+				Allowlist: []string{"PATH"},
+				Denylist:  []string{"PA*"},
 			},
 			[]string{},
 		},
@@ -257,8 +254,8 @@ func TestExecConfig_Env(t *testing.T) {
 			"custom_allowlist_denylist",
 			&EnvConfig{
 				Custom:    []string{"a=b", "c=d"},
-				Allowlist: []string{"GOPATH"},
-				Denylist:  []string{"GO*"},
+				Allowlist: []string{"PATH"},
+				Denylist:  []string{"PA*"},
 			},
 			[]string{"a=b", "c=d"},
 		},
@@ -275,8 +272,6 @@ func TestExecConfig_Env(t *testing.T) {
 }
 
 func TestEnvConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *EnvConfig
@@ -307,8 +302,6 @@ func TestEnvConfig_Finalize(t *testing.T) {
 }
 
 func TestCombineLists(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name     string
 		a        []string

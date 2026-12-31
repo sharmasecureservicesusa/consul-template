@@ -1,3 +1,7 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
+//go:build windows
 // +build windows
 
 package signals
@@ -8,6 +12,7 @@ import (
 )
 
 var SignalLookup = map[string]os.Signal{
+	"SIGNULL": SIGNULL,
 	"SIGABRT": syscall.SIGABRT,
 	"SIGALRM": syscall.SIGALRM,
 	"SIGBUS":  syscall.SIGBUS,

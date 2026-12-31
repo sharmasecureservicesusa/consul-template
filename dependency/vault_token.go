@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -5,10 +8,8 @@ import (
 	"github.com/pkg/errors"
 )
 
-var (
-	// Ensure implements
-	_ Dependency = (*VaultTokenQuery)(nil)
-)
+// Ensure implements
+var _ Dependency = (*VaultTokenQuery)(nil)
 
 // VaultTokenQuery is the dependency to Vault for a secret
 type VaultTokenQuery struct {

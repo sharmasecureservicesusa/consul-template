@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -11,8 +14,6 @@ import (
 )
 
 func TestBool(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    bool
@@ -38,8 +39,6 @@ func TestBool(t *testing.T) {
 }
 
 func TestBoolVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    *bool
@@ -68,8 +67,6 @@ func TestBoolVal(t *testing.T) {
 }
 
 func TestBoolGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    *bool
@@ -98,8 +95,6 @@ func TestBoolGoString(t *testing.T) {
 }
 
 func TestBoolPresent(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    *bool
@@ -128,19 +123,17 @@ func TestBoolPresent(t *testing.T) {
 }
 
 func TestFileMode(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		m    os.FileMode
 	}{
 		{
 			"true",
-			os.FileMode(0644),
+			os.FileMode(0o644),
 		},
 		{
 			"false",
-			os.FileMode(0000),
+			os.FileMode(0o000),
 		},
 	}
 
@@ -155,8 +148,6 @@ func TestFileMode(t *testing.T) {
 }
 
 func TestFileModeVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		m    *os.FileMode
@@ -169,8 +160,8 @@ func TestFileModeVal(t *testing.T) {
 		},
 		{
 			"present",
-			FileMode(0644),
-			os.FileMode(0644),
+			FileMode(0o644),
+			os.FileMode(0o644),
 		},
 	}
 
@@ -185,8 +176,6 @@ func TestFileModeVal(t *testing.T) {
 }
 
 func TestFileModeGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		m    *os.FileMode
@@ -215,8 +204,6 @@ func TestFileModeGoString(t *testing.T) {
 }
 
 func TestFileModePresent(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    *os.FileMode
@@ -229,7 +216,7 @@ func TestFileModePresent(t *testing.T) {
 		},
 		{
 			"present",
-			FileMode(123),
+			FileMode(0o644),
 			true,
 		},
 		{
@@ -250,8 +237,6 @@ func TestFileModePresent(t *testing.T) {
 }
 
 func TestInt(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    int
@@ -270,15 +255,13 @@ func TestInt(t *testing.T) {
 		t.Run(fmt.Sprintf("%d_%s", i, tc.name), func(t *testing.T) {
 			a := Int(tc.i)
 			if tc.i != *a {
-				t.Errorf("\nexp: %q\nact: %q", tc.i, *a)
+				t.Errorf("\nexp: %d\nact: %d", tc.i, *a)
 			}
 		})
 	}
 }
 
 func TestIntVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *int
@@ -300,15 +283,13 @@ func TestIntVal(t *testing.T) {
 		t.Run(fmt.Sprintf("%d_%s", i, tc.name), func(t *testing.T) {
 			a := IntVal(tc.i)
 			if tc.e != a {
-				t.Errorf("\nexp: %q\nact: %q", tc.e, a)
+				t.Errorf("\nexp: %d\nact: %d", tc.e, a)
 			}
 		})
 	}
 }
 
 func TestIntGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *int
@@ -337,8 +318,6 @@ func TestIntGoString(t *testing.T) {
 }
 
 func TestIntPresent(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *int
@@ -372,8 +351,6 @@ func TestIntPresent(t *testing.T) {
 }
 
 func TestSignal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    os.Signal
@@ -395,8 +372,6 @@ func TestSignal(t *testing.T) {
 }
 
 func TestSignalVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    *os.Signal
@@ -425,8 +400,6 @@ func TestSignalVal(t *testing.T) {
 }
 
 func TestSignalGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    *os.Signal
@@ -455,8 +428,6 @@ func TestSignalGoString(t *testing.T) {
 }
 
 func TestSignalPresent(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    *os.Signal
@@ -474,7 +445,7 @@ func TestSignalPresent(t *testing.T) {
 		},
 		{
 			"present_zero_value",
-			Signal(signals.SIGNIL),
+			Signal(signals.SIGNULL),
 			false,
 		},
 	}
@@ -490,8 +461,6 @@ func TestSignalPresent(t *testing.T) {
 }
 
 func TestString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    string
@@ -513,8 +482,6 @@ func TestString(t *testing.T) {
 }
 
 func TestStringVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    *string
@@ -543,8 +510,6 @@ func TestStringVal(t *testing.T) {
 }
 
 func TestStringGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		s    *string
@@ -573,8 +538,6 @@ func TestStringGoString(t *testing.T) {
 }
 
 func TestStringPresent(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		b    *string
@@ -608,8 +571,6 @@ func TestStringPresent(t *testing.T) {
 }
 
 func TestTimeDuration(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		d    time.Duration
@@ -631,8 +592,6 @@ func TestTimeDuration(t *testing.T) {
 }
 
 func TestTimeDurationVal(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		d    *time.Duration
@@ -646,7 +605,7 @@ func TestTimeDurationVal(t *testing.T) {
 		{
 			"present",
 			TimeDuration(10 * time.Second),
-			time.Duration(10 * time.Second),
+			10 * time.Second,
 		},
 	}
 
@@ -661,8 +620,6 @@ func TestTimeDurationVal(t *testing.T) {
 }
 
 func TestTimeDurationGoString(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		d    *time.Duration

@@ -1,7 +1,12 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
 	"fmt"
+	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,8 +17,6 @@ import (
 )
 
 func TestNewConnectLeafQuery(t *testing.T) {
-	t.Parallel()
-
 	act := NewConnectLeafQuery("foo")
 	act.stopCh = nil
 	exp := &ConnectLeafQuery{service: "foo"}
@@ -21,26 +24,29 @@ func TestNewConnectLeafQuery(t *testing.T) {
 }
 
 func TestConnectLeafQuery_Fetch(t *testing.T) {
-	t.Parallel()
+	// leaf tests require new/unique names to generate the certs correctly
+	uniqueName := func(name string) string {
+		return fmt.Sprintf("%s_%d", name, rand.Int31())
+	}
 
 	t.Run("empty-service", func(t *testing.T) {
 		d := NewConnectLeafQuery("")
 
 		_, _, err := d.Fetch(testClients, nil)
-		exp := "Unexpected response code: 500 (" +
-			"URI must be either service or agent)"
-		if errors.Cause(err).Error() != exp {
+		prefix := "Unexpected response code: 500 (URI must be either"
+		if !strings.HasPrefix(errors.Cause(err).Error(), prefix) {
 			t.Fatalf("Unexpected error: %v", err)
 		}
 	})
 	t.Run("with-service", func(t *testing.T) {
-		d := NewConnectLeafQuery("foo")
+		name := uniqueName("foo")
+		d := NewConnectLeafQuery(name)
 		raw, _, err := d.Fetch(testClients, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		cert := raw.(*api.LeafCert)
-		if cert.Service != "foo" {
+		if cert.Service != name {
 			t.Fatalf("Unexpected service: %v", cert.Service)
 		}
 		if cert.CertPEM == "" {
@@ -54,13 +60,14 @@ func TestConnectLeafQuery_Fetch(t *testing.T) {
 		}
 	})
 	t.Run("double-check", func(t *testing.T) {
-		d1 := NewConnectLeafQuery("foo")
+		name := uniqueName("foo")
+		d1 := NewConnectLeafQuery(name)
 		raw1, _, err := d1.Fetch(testClients, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		cert1 := raw1.(*api.LeafCert)
-		d2 := NewConnectLeafQuery("foo")
+		d2 := NewConnectLeafQuery(name)
 		raw2, _, err := d2.Fetch(testClients, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -74,8 +81,6 @@ func TestConnectLeafQuery_Fetch(t *testing.T) {
 }
 
 func TestConnectLeafQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name    string
 		service string

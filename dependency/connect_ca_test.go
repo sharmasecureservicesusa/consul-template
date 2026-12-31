@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -8,16 +11,16 @@ import (
 )
 
 func TestConnectCAQuery_Fetch(t *testing.T) {
-	t.Parallel()
-
 	d := NewConnectCAQuery()
 	raw, _, err := d.Fetch(testClients, nil)
 	assert.NoError(t, err)
 	act := raw.([]*api.CARoot)
 	if assert.Len(t, act, 1) {
-		root := act[0]
-		assert.Equal(t, root.Name, "Consul CA Root Cert")
-		assert.True(t, root.Active)
-		assert.NotEmpty(t, root.RootCertPEM)
+		ca := act[0]
+		// Root CA name can vary
+		valid := []string{"Consul CA Root Cert", "Consul CA Primary Cert"}
+		assert.Contains(t, valid, ca.Name)
+		assert.True(t, ca.Active)
+		assert.NotEmpty(t, ca.RootCertPEM)
 	}
 }

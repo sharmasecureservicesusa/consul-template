@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package child
 
 import (
@@ -12,13 +15,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
-)
 
-func init() {
-	// Seed the default rand Source with current time to produce better random
-	// numbers used with splay
-	rand.Seed(time.Now().UnixNano())
-}
+	"github.com/hashicorp/consul-template/signals"
+)
 
 var (
 	// ErrMissingCommand is the error returned when no command is specified
@@ -65,6 +64,15 @@ type Child struct {
 	stopLock sync.RWMutex
 	stopCh   chan struct{}
 	stopped  bool
+
+	// whether to set process group id or not (default on)
+	setpgid bool
+
+	// whether to set process session id or not (default off)
+	setsid bool
+
+	// a logger that can be used for messages pertinent to this child process
+	logger *log.Logger
 }
 
 // NewInput is input to the NewChild function.
@@ -108,6 +116,18 @@ type NewInput struct {
 	// prevents multiple processes from all signaling at the same time. This value
 	// may be zero (which disables the splay entirely).
 	Splay time.Duration
+
+	// Setsid flag, if set to true will create the child processes with their own
+	// session ID and Process group ID. Note this overrides Setpgid below.
+	Setsid bool
+
+	// Setpgid flag, if set to true will create the child processes with their
+	// own Process group ID. If set the child processes to have their own PGID
+	// but they will have the same SID as that of their parent
+	Setpgid bool
+
+	// an optional logger that can be used for messages pertinent to the child process
+	Logger *log.Logger
 }
 
 // New creates a new child process for management with high-level APIs for
@@ -120,6 +140,10 @@ func New(i *NewInput) (*Child, error) {
 
 	if len(i.Command) == 0 {
 		return nil, ErrMissingCommand
+	}
+
+	if i.Logger == nil {
+		i.Logger = log.Default()
 	}
 
 	child := &Child{
@@ -135,6 +159,9 @@ func New(i *NewInput) (*Child, error) {
 		killTimeout:  i.KillTimeout,
 		splay:        i.Splay,
 		stopCh:       make(chan struct{}, 1),
+		setpgid:      i.Setpgid && !i.Setsid,
+		setsid:       i.Setsid,
+		logger:       i.Logger,
 	}
 
 	return child, nil
@@ -142,7 +169,8 @@ func New(i *NewInput) (*Child, error) {
 
 // ExitCh returns the current exit channel for this child process. This channel
 // may change if the process is restarted, so implementers must not cache this
-// value.
+// value. To prevent a potential race condition, this function must be invoked
+// strictly after child.Start().
 func (c *Child) ExitCh() <-chan int {
 	c.RLock()
 	defer c.RUnlock()
@@ -169,7 +197,7 @@ func (c *Child) Command() string {
 // as the second error argument, but any errors returned by the command after
 // execution will be returned as a non-zero value over the exit code channel.
 func (c *Child) Start() error {
-	log.Printf("[INFO] (child) spawning: %s", c.Command())
+	c.logger.Printf("[INFO] (child) spawning: %s", c.Command())
 	c.Lock()
 	defer c.Unlock()
 	return c.start()
@@ -178,10 +206,18 @@ func (c *Child) Start() error {
 // Signal sends the signal to the child process, returning any errors that
 // occur.
 func (c *Child) Signal(s os.Signal) error {
-	log.Printf("[INFO] (child) receiving signal %q", s.String())
+	c.logger.Printf("[INFO] (child) receiving signal %q", s.String())
 	c.RLock()
 	defer c.RUnlock()
-	return c.signal(s)
+	switch s {
+	case c.reloadSignal:
+		return c.reload()
+	case c.killSignal:
+		c.kill(true)
+		return nil
+	default:
+		return c.signal(s)
+	}
 }
 
 // Reload sends the reload signal to the child process and does not wait for a
@@ -189,7 +225,7 @@ func (c *Child) Signal(s os.Signal) error {
 // replaces the process attached to this Child.
 func (c *Child) Reload() error {
 	if c.reloadSignal == nil {
-		log.Printf("[INFO] (child) restarting process")
+		c.logger.Printf("[INFO] (child) restarting process")
 
 		// Take a full lock because start is going to replace the process. We also
 		// want to make sure that no other routines attempt to send reload signals
@@ -200,8 +236,7 @@ func (c *Child) Reload() error {
 		c.kill(false)
 		return c.start()
 	}
-
-	log.Printf("[INFO] (child) reloading process")
+	c.logger.Printf("[INFO] (child) reloading process")
 
 	// We only need a read lock here because neither the process nor the exit
 	// channel are changing.
@@ -220,7 +255,7 @@ func (c *Child) Reload() error {
 // does not return any errors because it guarantees the process will be dead by
 // the return of the function call.
 func (c *Child) Kill() {
-	log.Printf("[INFO] (child) killing process")
+	c.logger.Printf("[INFO] (child) killing process")
 	c.Lock()
 	defer c.Unlock()
 	c.kill(false)
@@ -242,7 +277,7 @@ func (c *Child) StopImmediately() {
 }
 
 func (c *Child) internalStop(immediately bool) {
-	log.Printf("[INFO] (child) stopping process")
+	c.logger.Printf("[INFO] (child) stopping process")
 
 	c.Lock()
 	defer c.Unlock()
@@ -250,7 +285,7 @@ func (c *Child) internalStop(immediately bool) {
 	c.stopLock.Lock()
 	defer c.stopLock.Unlock()
 	if c.stopped {
-		log.Printf("[WARN] (child) already stopped")
+		c.logger.Printf("[WARN] (child) already stopped")
 		return
 	}
 	c.kill(immediately)
@@ -264,6 +299,7 @@ func (c *Child) start() error {
 	cmd.Stdout = c.stdout
 	cmd.Stderr = c.stderr
 	cmd.Env = c.env
+	setSysProcAttr(cmd, c.setpgid, c.setsid)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -309,11 +345,9 @@ func (c *Child) start() error {
 			if code != 0 {
 				return fmt.Errorf(
 					"command exited with a non-zero exit status:\n"+
-						"\n"+
-						"    %s\n"+
-						"\n"+
-						"This is assumed to be a failure. Please ensure the command\n"+
-						"exits with a zero exit status.",
+						"\n    %s\n\n"+
+						"Please ensure the command exits with a zero (0) "+
+						"exit status to indicate success",
 					c.Command(),
 				)
 			}
@@ -322,20 +356,12 @@ func (c *Child) start() error {
 			c.stopLock.Lock()
 			defer c.stopLock.Unlock()
 			if c.cmd != nil && c.cmd.Process != nil {
-				c.cmd.Process.Kill()
+				c.signal(os.Kill)
 			}
 
 			return fmt.Errorf(
-				"command did not exit within %q:\n"+
-					"\n"+
-					"    %s\n"+
-					"\n"+
-					"Commands must exit in a timely manner in order for processing to\n"+
-					"continue. Consider using a process supervisor or utilizing the\n"+
-					"built-in exec mode instead.",
-				c.timeout,
-				c.Command(),
-			)
+				"command did not exit within time limit (%q):\n    %s",
+				c.timeout, c.Command())
 		}
 	}
 
@@ -353,7 +379,27 @@ func (c *Child) signal(s os.Signal) error {
 	if !c.running() {
 		return nil
 	}
-	return c.cmd.Process.Signal(s)
+
+	sig, ok := s.(syscall.Signal)
+	switch {
+	case !ok:
+		return fmt.Errorf("bad signal: %s", s)
+	case sig == signals.SIGNULL:
+		// skip on SIGNULL (ie. no signal)
+		return nil
+	}
+
+	pid := c.cmd.Process.Pid
+	if c.setpgid {
+		// kill takes negative pid to indicate that you want to use gpid
+		pid = -(pid)
+	}
+	// cross platform way to signal process/process group
+	if p, err := os.FindProcess(pid); err != nil {
+		return err
+	} else {
+		return p.Signal(sig)
+	}
 }
 
 func (c *Child) reload() error {
@@ -368,12 +414,11 @@ func (c *Child) reload() error {
 // kill sends the signal to kill the process using the configured signal
 // if set, else the default system signal
 func (c *Child) kill(immediately bool) {
-
 	if !c.running() {
-		log.Printf("[DEBUG] (child) Kill() called but process dead; not waiting for splay.")
+		c.logger.Printf("[DEBUG] (child) Kill() called but process dead; not waiting for splay.")
 		return
 	} else if immediately {
-		log.Printf("[DEBUG] (child) Kill() called but performing immediate shutdown; not waiting for splay.")
+		c.logger.Printf("[DEBUG] (child) Kill() called but performing immediate shutdown; not waiting for splay.")
 	} else {
 		select {
 		case <-c.stopCh:
@@ -381,32 +426,38 @@ func (c *Child) kill(immediately bool) {
 		}
 	}
 
-	exited := false
-	process := c.cmd.Process
-
-	if c.killSignal != nil {
-		if err := process.Signal(c.killSignal); err == nil {
-			// Wait a few seconds for it to exit
-			killCh := make(chan struct{}, 1)
-			go func() {
-				defer close(killCh)
-				process.Wait()
-			}()
-
-			select {
-			case <-c.stopCh:
-			case <-killCh:
-				exited = true
-			case <-time.After(c.killTimeout):
-			}
+	var exited bool
+	defer func() {
+		if !exited {
+			c.signal(os.Kill)
 		}
+		c.cmd = nil
+	}()
+
+	if c.killSignal == nil {
+		return
 	}
 
-	if !exited {
-		process.Kill()
+	if err := c.signal(c.killSignal); err != nil {
+		c.logger.Printf("[ERR] (child) Kill failed: %s", err)
+		if processNotFoundErr(err) {
+			exited = true // checked in defer
+		}
+		return
 	}
 
-	c.cmd = nil
+	killCh := make(chan struct{}, 1)
+	go func() {
+		defer close(killCh)
+		c.cmd.Process.Wait()
+	}()
+
+	select {
+	case <-c.stopCh:
+	case <-killCh:
+		exited = true
+	case <-time.After(c.killTimeout):
+	}
 }
 
 func (c *Child) running() bool {
@@ -427,7 +478,7 @@ func (c *Child) randomSplay() <-chan time.Time {
 	offset := rand.Int63n(ns)
 	t := time.Duration(offset)
 
-	log.Printf("[DEBUG] (child) waiting %.2fs for random splay", t.Seconds())
+	c.logger.Printf("[DEBUG] (child) waiting %.2fs for random splay", t.Seconds())
 
 	return time.After(t)
 }

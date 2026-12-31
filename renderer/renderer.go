@@ -1,10 +1,12 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package renderer
 
 import (
 	"bytes"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,7 +17,7 @@ import (
 const (
 	// DefaultFilePerms are the default file permissions for files rendered onto
 	// disk when a specific file permission has not already been specified.
-	DefaultFilePerms = 0644
+	DefaultFilePerms = 0o644
 )
 
 var (
@@ -36,6 +38,7 @@ type RenderInput struct {
 	DryStream      io.Writer
 	Path           string
 	Perms          os.FileMode
+	User, Group    string
 }
 
 // RenderResult is returned and stored. It contains the status of the render
@@ -56,16 +59,37 @@ type RenderResult struct {
 	Contents []byte
 }
 
+type Renderer func(*RenderInput) (*RenderResult, error)
+
 // Render atomically renders a file contents to disk, returning a result of
 // whether it would have rendered and actually did render.
 func Render(i *RenderInput) (*RenderResult, error) {
-	existing, err := ioutil.ReadFile(i.Path)
+	existing, err := os.ReadFile(i.Path)
 	fileExists := !os.IsNotExist(err)
 	if err != nil && fileExists {
 		return nil, errors.Wrap(err, "failed reading file")
 	}
 
-	if bytes.Equal(existing, i.Contents) && fileExists {
+	uid, err := lookupUser(i.User)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed looking up user")
+	}
+	gid, err := lookupGroup(i.Group)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed looking up group")
+	}
+
+	var chownNeeded bool
+
+	if fileExists {
+		chownNeeded, err = isChownNeeded(i.Path, uid, gid)
+		if err != nil {
+			log.Printf("[WARN] (runner) could not determine existing output file's permissions")
+			chownNeeded = true
+		}
+	}
+
+	if bytes.Equal(existing, i.Contents) && fileExists && !chownNeeded {
 		return &RenderResult{
 			DidRender:   false,
 			WouldRender: true,
@@ -78,6 +102,10 @@ func Render(i *RenderInput) (*RenderResult, error) {
 	} else {
 		if err := AtomicWrite(i.Path, i.CreateDestDirs, i.Contents, i.Perms, i.Backup); err != nil {
 			return nil, errors.Wrap(err, "failed writing file")
+		}
+
+		if err = setFileOwnership(i.Path, uid, gid); err != nil {
+			return nil, errors.Wrap(err, "failed setting file ownership")
 		}
 	}
 
@@ -103,6 +131,10 @@ func Render(i *RenderInput) (*RenderResult, error) {
 //
 // If no errors occur, the Tempfile is "renamed" (moved) to the destination
 // path.
+//
+// Please note that this is only atomic on POSIX systems. It is not atomic on
+// Windows and it is impossible to rename atomically on Windows. For more on
+// this see: https://github.com/golang/go/issues/22397#issuecomment-498856679
 func AtomicWrite(path string, createDestDirs bool, contents []byte, perms os.FileMode, backup bool) error {
 	if path == "" {
 		return ErrMissingDest
@@ -111,7 +143,7 @@ func AtomicWrite(path string, createDestDirs bool, contents []byte, perms os.Fil
 	parent := filepath.Dir(path)
 	if _, err := os.Stat(parent); os.IsNotExist(err) {
 		if createDestDirs {
-			if err := os.MkdirAll(parent, 0755); err != nil {
+			if err := os.MkdirAll(parent, 0o755); err != nil {
 				return err
 			}
 		} else {
@@ -119,7 +151,7 @@ func AtomicWrite(path string, createDestDirs bool, contents []byte, perms os.Fil
 		}
 	}
 
-	f, err := ioutil.TempFile(parent, "")
+	f, err := os.CreateTemp(parent, "")
 	if err != nil {
 		return err
 	}
@@ -140,23 +172,24 @@ func AtomicWrite(path string, createDestDirs bool, contents []byte, perms os.Fil
 	// If the user did not explicitly set permissions, attempt to lookup the
 	// current permissions on the file. If the file does not exist, fall back to
 	// the default. Otherwise, inherit the current permissions.
-	if perms == 0 {
-		currentInfo, err := os.Stat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				perms = DefaultFilePerms
-			} else {
-				return err
-			}
-		} else {
-			perms = currentInfo.Mode()
-
-			// The file exists, so try to preserve the ownership as well.
-			if err := preserveFilePermissions(f.Name(), currentInfo); err != nil {
-				log.Printf("[WARN] (runner) could not preserve file permissions for %q: %v",
-					f.Name(), err)
-			}
+	var existingPerms os.FileMode = DefaultFilePerms
+	currentInfo, err := os.Stat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
 		}
+	} else {
+		existingPerms = currentInfo.Mode()
+
+		// The file exists, so try to preserve the ownership as well.
+		if err := preserveFilePermissions(f.Name(), currentInfo); err != nil {
+			log.Printf("[WARN] (runner) could not preserve file permissions for %q: %v",
+				f.Name(), err)
+		}
+	}
+
+	if perms == 0 {
+		perms = existingPerms
 	}
 
 	if err := os.Chmod(f.Name(), perms); err != nil {
@@ -180,4 +213,9 @@ func AtomicWrite(path string, createDestDirs bool, contents []byte, perms os.Fil
 	}
 
 	return nil
+}
+
+// intPtr returns a pointer to the given int.
+func intPtr(i int) *int {
+	return &i
 }

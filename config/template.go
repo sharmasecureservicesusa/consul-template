@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -5,8 +8,12 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"text/template"
 	"time"
+
+	"golang.org/x/exp/maps"
 )
 
 const (
@@ -33,7 +40,7 @@ type TemplateConfig struct {
 
 	// Command is the arbitrary command to execute after a template has
 	// successfully rendered. This is DEPRECATED. Use Exec instead.
-	Command *string `mapstructure:"command"`
+	Command commandList `mapstructure:"command"`
 
 	// CommandTimeout is the amount of time to wait for the command to finish
 	// before force-killing it. This is DEPRECATED. Use Exec instead.
@@ -55,6 +62,10 @@ type TemplateConfig struct {
 	// to index a struct or map key that does not exist.
 	ErrMissingKey *bool `mapstructure:"error_on_missing_key"`
 
+	// ErrFatal determines whether template errors should cause the process to
+	// exit, or just log and continue.
+	ErrFatal *bool `mapstructure:"error_fatal"`
+
 	// Exec is the configuration for the command to run when the template renders
 	// successfully.
 	Exec *ExecConfig `mapstructure:"exec"`
@@ -63,6 +74,26 @@ type TemplateConfig struct {
 	// disk. This is useful for when files contain sensitive information, such as
 	// secrets from Vault.
 	Perms *os.FileMode `mapstructure:"perms"`
+
+	// User is the username or uid that will be set when creating the file on disk.
+	// Useful when simply setting Perms is not enough.
+	//
+	// Platform dependent: this doesn't work on Windows but it fails gracefully
+	// with a warning
+	User *string `mapstructure:"user"`
+
+	// Uid is equivalent to User when it's a valid int and it's defined for backward compatibility with v0.28.0
+	Uid *int `mapstructure:"uid"`
+
+	// Group is the group name or gid that will be set when creating the file on disk.
+	// Useful when simply setting Perms is not enough.
+	//
+	// Platform dependent: this doesn't work on Windows but it fails gracefully
+	// with a warning
+	Group *string `mapstructure:"group"`
+
+	// Gid is equivalent to Group when it's a valid int and it's defined for backward compatibility with v0.28.0
+	Gid *int `mapstructure:"gid"`
 
 	// Source is the path on disk to the template contents to evaluate. Either
 	// this or Contents should be specified, but not both.
@@ -75,6 +106,12 @@ type TemplateConfig struct {
 	// delimiter is utilized when parsing the template.
 	LeftDelim  *string `mapstructure:"left_delimiter"`
 	RightDelim *string `mapstructure:"right_delimiter"`
+
+	// ExtFuncMap is a map of external functions that this template is
+	// permitted to run. Allows users to add functions to the library
+	// and selectively opaque existing ones. Omitted from json output
+	// to prevent errors when the configuration is marshalled for printing.
+	ExtFuncMap template.FuncMap `json:"-"`
 
 	// FunctionDenylist is a list of functions that this template is not
 	// permitted to run.
@@ -90,14 +127,22 @@ type TemplateConfig struct {
 	// and causes an error if a relative path tries to traverse outside that
 	// prefix.
 	SandboxPath *string `mapstructure:"sandbox_path"`
+
+	// MapToEnvironmentVariable is the name of the environment variable this
+	// template should map to. It is currently only used by Vault Agent and
+	// will be ignored otherwise. When specified, Vault Agent will render the
+	// contents of this template to the given environment variable instead
+	// of a file. This field is mutually exclusive with `Destination`.
+	MapToEnvironmentVariable *string `mapstructure:"-"`
 }
 
 // DefaultTemplateConfig returns a configuration that is populated with the
 // default values.
 func DefaultTemplateConfig() *TemplateConfig {
 	return &TemplateConfig{
-		Exec: DefaultExecConfig(),
-		Wait: DefaultWaitConfig(),
+		Exec:       DefaultExecConfig(),
+		Wait:       DefaultWaitConfig(),
+		ExtFuncMap: make(template.FuncMap),
 	}
 }
 
@@ -123,6 +168,8 @@ func (c *TemplateConfig) Copy() *TemplateConfig {
 
 	o.ErrMissingKey = c.ErrMissingKey
 
+	o.ErrFatal = c.ErrFatal
+
 	if c.Exec != nil {
 		o.Exec = c.Exec.Copy()
 	}
@@ -131,6 +178,12 @@ func (c *TemplateConfig) Copy() *TemplateConfig {
 
 	o.Source = c.Source
 
+	o.User = c.User
+	o.Group = c.Group
+
+	o.Uid = c.Uid
+	o.Gid = c.Gid
+
 	if c.Wait != nil {
 		o.Wait = c.Wait.Copy()
 	}
@@ -138,15 +191,17 @@ func (c *TemplateConfig) Copy() *TemplateConfig {
 	o.LeftDelim = c.LeftDelim
 	o.RightDelim = c.RightDelim
 
-	for _, fun := range c.FunctionDenylist {
-		o.FunctionDenylist = append(o.FunctionDenylist, fun)
+	if c.ExtFuncMap != nil {
+		o.ExtFuncMap = make(template.FuncMap, len(c.ExtFuncMap))
+		maps.Copy(o.ExtFuncMap, c.ExtFuncMap)
 	}
 
-	for _, fun := range c.FunctionDenylistDeprecated {
-		o.FunctionDenylistDeprecated = append(o.FunctionDenylistDeprecated, fun)
-	}
+	o.FunctionDenylist = append(o.FunctionDenylist, c.FunctionDenylist...)
+	o.FunctionDenylistDeprecated = append(o.FunctionDenylistDeprecated, c.FunctionDenylistDeprecated...)
 
 	o.SandboxPath = c.SandboxPath
+
+	o.MapToEnvironmentVariable = c.MapToEnvironmentVariable
 
 	return &o
 }
@@ -197,6 +252,10 @@ func (c *TemplateConfig) Merge(o *TemplateConfig) *TemplateConfig {
 		r.ErrMissingKey = o.ErrMissingKey
 	}
 
+	if o.ErrFatal != nil {
+		r.ErrFatal = o.ErrFatal
+	}
+
 	if o.Exec != nil {
 		r.Exec = r.Exec.Merge(o.Exec)
 	}
@@ -207,6 +266,21 @@ func (c *TemplateConfig) Merge(o *TemplateConfig) *TemplateConfig {
 
 	if o.Source != nil {
 		r.Source = o.Source
+	}
+
+	if o.User != nil {
+		r.User = o.User
+	}
+	if o.Group != nil {
+		r.Group = o.Group
+	}
+
+	if o.Uid != nil {
+		r.Uid = o.Uid
+	}
+
+	if o.Gid != nil {
+		r.Gid = o.Gid
 	}
 
 	if o.Wait != nil {
@@ -221,16 +295,24 @@ func (c *TemplateConfig) Merge(o *TemplateConfig) *TemplateConfig {
 		r.RightDelim = o.RightDelim
 	}
 
-	for _, fun := range o.FunctionDenylist {
-		r.FunctionDenylist = append(r.FunctionDenylist, fun)
+	if o.ExtFuncMap != nil {
+		if r.ExtFuncMap == nil {
+			r.ExtFuncMap = make(template.FuncMap, len(o.ExtFuncMap))
+		}
+		for key, fun := range o.ExtFuncMap {
+			r.ExtFuncMap[key] = fun
+		}
 	}
 
-	for _, fun := range o.FunctionDenylistDeprecated {
-		r.FunctionDenylistDeprecated = append(r.FunctionDenylistDeprecated, fun)
-	}
+	r.FunctionDenylist = append(r.FunctionDenylist, o.FunctionDenylist...)
+	r.FunctionDenylistDeprecated = append(r.FunctionDenylistDeprecated, o.FunctionDenylistDeprecated...)
 
 	if o.SandboxPath != nil {
 		r.SandboxPath = o.SandboxPath
+	}
+
+	if o.MapToEnvironmentVariable != nil {
+		r.MapToEnvironmentVariable = o.MapToEnvironmentVariable
 	}
 
 	return r
@@ -244,7 +326,7 @@ func (c *TemplateConfig) Finalize() {
 	}
 
 	if c.Command == nil {
-		c.Command = String("")
+		c.Command = []string{}
 	}
 
 	if c.CommandTimeout == nil {
@@ -267,6 +349,22 @@ func (c *TemplateConfig) Finalize() {
 		c.ErrMissingKey = Bool(false)
 	}
 
+	if c.ErrFatal == nil {
+		c.ErrFatal = Bool(true)
+	}
+
+	// Backwards compatibility for uid
+	if c.User == nil && c.Uid != nil {
+		uStr := strconv.Itoa(*c.Uid)
+		c.User = &uStr
+	}
+
+	// Backwards compatibility for gid
+	if c.Group == nil && c.Gid != nil {
+		gStr := strconv.Itoa(*c.Gid)
+		c.Group = &gStr
+	}
+
 	if c.Exec == nil {
 		c.Exec = DefaultExecConfig()
 	}
@@ -275,8 +373,12 @@ func (c *TemplateConfig) Finalize() {
 	if c.Exec.Command == nil && c.Command != nil {
 		c.Exec.Command = c.Command
 	}
-	if c.Exec.Timeout == nil && c.CommandTimeout != nil {
+	// backwards compat with command_timeout and default support for exec.timeout
+	switch {
+	case c.Exec.Timeout == nil && c.CommandTimeout != nil:
 		c.Exec.Timeout = c.CommandTimeout
+	case c.Exec.Timeout == nil:
+		c.Exec.Timeout = TimeDuration(DefaultTemplateCommandTimeout)
 	}
 	c.Exec.Finalize()
 
@@ -305,11 +407,19 @@ func (c *TemplateConfig) Finalize() {
 		c.SandboxPath = String("")
 	}
 
+	if c.ExtFuncMap == nil {
+		c.ExtFuncMap = make(template.FuncMap, 0)
+	}
+
 	if c.FunctionDenylist == nil && c.FunctionDenylistDeprecated == nil {
 		c.FunctionDenylist = []string{}
 		c.FunctionDenylistDeprecated = []string{}
 	} else {
 		c.FunctionDenylist = combineLists(c.FunctionDenylist, c.FunctionDenylistDeprecated)
+	}
+
+	if c.MapToEnvironmentVariable == nil {
+		c.MapToEnvironmentVariable = String("")
 	}
 }
 
@@ -327,30 +437,36 @@ func (c *TemplateConfig) GoString() string {
 		"CreateDestDirs:%s, "+
 		"Destination:%s, "+
 		"ErrMissingKey:%s, "+
+		"ErrFatal:%s, "+
 		"Exec:%#v, "+
 		"Perms:%s, "+
 		"Source:%s, "+
 		"Wait:%#v, "+
 		"LeftDelim:%s, "+
 		"RightDelim:%s, "+
+		"ExtFuncMap:%s, "+
 		"FunctionDenylist:%s, "+
-		"SandboxPath:%s"+
+		"SandboxPath:%s "+
+		"MapToEnvironmentVariable:%s"+
 		"}",
 		BoolGoString(c.Backup),
-		StringGoString(c.Command),
+		c.Command,
 		TimeDurationGoString(c.CommandTimeout),
 		StringGoString(c.Contents),
 		BoolGoString(c.CreateDestDirs),
 		StringGoString(c.Destination),
 		BoolGoString(c.ErrMissingKey),
+		BoolGoString(c.ErrFatal),
 		c.Exec,
 		FileModeGoString(c.Perms),
 		StringGoString(c.Source),
 		c.Wait,
 		StringGoString(c.LeftDelim),
 		StringGoString(c.RightDelim),
+		maps.Keys(c.ExtFuncMap),
 		combineLists(c.FunctionDenylist, c.FunctionDenylistDeprecated),
 		StringGoString(c.SandboxPath),
+		StringGoString(c.MapToEnvironmentVariable),
 	)
 }
 
@@ -367,9 +483,14 @@ func (c *TemplateConfig) Display() string {
 		source = String("(dynamic)")
 	}
 
+	destination := c.Destination
+	if StringPresent(c.MapToEnvironmentVariable) {
+		destination = c.MapToEnvironmentVariable
+	}
+
 	return fmt.Sprintf("%q => %q",
 		StringVal(source),
-		StringVal(c.Destination),
+		StringVal(destination),
 	)
 }
 
@@ -451,6 +572,8 @@ func ParseTemplateConfig(s string) (*TemplateConfig, error) {
 	parts := configTemplateRe.FindAllString(s, -1)
 
 	switch len(parts) {
+	case 0:
+		return nil, ErrTemplateStringEmpty
 	case 1:
 		source = parts[0]
 	case 2:
@@ -462,7 +585,8 @@ func ParseTemplateConfig(s string) (*TemplateConfig, error) {
 		command = strings.Join(parts[2:], ":")
 	}
 
-	var sourcePtr, destinationPtr, commandPtr *string
+	var sourcePtr, destinationPtr *string
+	var commandL commandList
 	if source != "" {
 		sourcePtr = String(source)
 	}
@@ -470,12 +594,12 @@ func ParseTemplateConfig(s string) (*TemplateConfig, error) {
 		destinationPtr = String(destination)
 	}
 	if command != "" {
-		commandPtr = String(command)
+		commandL = []string{command}
 	}
 
 	return &TemplateConfig{
 		Source:      sourcePtr,
 		Destination: destinationPtr,
-		Command:     commandPtr,
+		Command:     commandL,
 	}, nil
 }

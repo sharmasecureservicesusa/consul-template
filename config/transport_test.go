@@ -1,15 +1,17 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
 	"fmt"
+	"net"
 	"reflect"
 	"testing"
 	"time"
 )
 
 func TestTransportConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *TransportConfig
@@ -31,6 +33,19 @@ func TestTransportConfig_Copy(t *testing.T) {
 				IdleConnTimeout:     TimeDuration(40 * time.Second),
 				MaxIdleConns:        Int(150),
 				MaxIdleConnsPerHost: Int(15),
+				MaxConnsPerHost:     Int(10),
+				TLSHandshakeTimeout: TimeDuration(30 * time.Second),
+			},
+		},
+		{
+			"same_enabled_custom_dialer",
+			&TransportConfig{
+				CustomDialer:        &net.Dialer{Timeout: 10 * time.Second},
+				DisableKeepAlives:   Bool(true),
+				IdleConnTimeout:     TimeDuration(40 * time.Second),
+				MaxIdleConns:        Int(150),
+				MaxIdleConnsPerHost: Int(15),
+				MaxConnsPerHost:     Int(10),
 				TLSHandshakeTimeout: TimeDuration(30 * time.Second),
 			},
 		},
@@ -47,8 +62,6 @@ func TestTransportConfig_Copy(t *testing.T) {
 }
 
 func TestTransportConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *TransportConfig
@@ -224,6 +237,30 @@ func TestTransportConfig_Merge(t *testing.T) {
 			&TransportConfig{MaxIdleConnsPerHost: Int(10)},
 		},
 		{
+			"max_conns_overrides",
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+			&TransportConfig{MaxConnsPerHost: Int(20)},
+			&TransportConfig{MaxConnsPerHost: Int(20)},
+		},
+		{
+			"max_conns_empty_one",
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+			&TransportConfig{},
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+		},
+		{
+			"max_conns_empty_two",
+			&TransportConfig{},
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+		},
+		{
+			"max_conns_same",
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+			&TransportConfig{MaxConnsPerHost: Int(10)},
+		},
+		{
 			"tls_handshake_timeout_overrides",
 			&TransportConfig{TLSHandshakeTimeout: TimeDuration(10 * time.Second)},
 			&TransportConfig{TLSHandshakeTimeout: TimeDuration(20 * time.Second)},
@@ -247,6 +284,30 @@ func TestTransportConfig_Merge(t *testing.T) {
 			&TransportConfig{TLSHandshakeTimeout: TimeDuration(10 * time.Second)},
 			&TransportConfig{TLSHandshakeTimeout: TimeDuration(10 * time.Second)},
 		},
+		{
+			"custom_transport_dialer",
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 20 * time.Second}},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 20 * time.Second}},
+		},
+		{
+			"custom_transport_dialer_empty_one",
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+			&TransportConfig{},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+		},
+		{
+			"custom_transport_dialer_empty_two",
+			&TransportConfig{},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+		},
+		{
+			"custom_transport_dialer_same",
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+			&TransportConfig{CustomDialer: &net.Dialer{Timeout: 10 * time.Second}},
+		},
 	}
 
 	for i, tc := range cases {
@@ -260,8 +321,6 @@ func TestTransportConfig_Merge(t *testing.T) {
 }
 
 func TestTransportConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *TransportConfig
@@ -276,6 +335,7 @@ func TestTransportConfig_Finalize(t *testing.T) {
 				DisableKeepAlives:   Bool(false),
 				IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
 				MaxIdleConns:        Int(DefaultMaxIdleConns),
+				MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
 				MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
 				TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
 			},

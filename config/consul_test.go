@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -8,8 +11,6 @@ import (
 )
 
 func TestConsulConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *ConsulConfig
@@ -31,6 +32,7 @@ func TestConsulConfig_Copy(t *testing.T) {
 				Retry:     &RetryConfig{Enabled: Bool(true)},
 				SSL:       &SSLConfig{Enabled: Bool(true)},
 				Token:     String("abcd1234"),
+				TokenFile: String("/a/very/secret/path"),
 				Transport: &TransportConfig{
 					DialKeepAlive: TimeDuration(20 * time.Second),
 				},
@@ -49,8 +51,6 @@ func TestConsulConfig_Copy(t *testing.T) {
 }
 
 func TestConsulConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *ConsulConfig
@@ -226,6 +226,30 @@ func TestConsulConfig_Merge(t *testing.T) {
 			&ConsulConfig{Token: String("same")},
 		},
 		{
+			"token_file_overrides",
+			&ConsulConfig{TokenFile: String("same")},
+			&ConsulConfig{TokenFile: String("different")},
+			&ConsulConfig{TokenFile: String("different")},
+		},
+		{
+			"token_file_empty_one",
+			&ConsulConfig{TokenFile: String("same")},
+			&ConsulConfig{},
+			&ConsulConfig{TokenFile: String("same")},
+		},
+		{
+			"token_file_empty_two",
+			&ConsulConfig{},
+			&ConsulConfig{TokenFile: String("same")},
+			&ConsulConfig{TokenFile: String("same")},
+		},
+		{
+			"token_file_same",
+			&ConsulConfig{TokenFile: String("same")},
+			&ConsulConfig{TokenFile: String("same")},
+			&ConsulConfig{TokenFile: String("same")},
+		},
+		{
 			"transport_overrides",
 			&ConsulConfig{Transport: &TransportConfig{DialKeepAlive: TimeDuration(10 * time.Second)}},
 			&ConsulConfig{Transport: &TransportConfig{DialKeepAlive: TimeDuration(20 * time.Second)}},
@@ -262,8 +286,6 @@ func TestConsulConfig_Merge(t *testing.T) {
 }
 
 func TestConsulConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *ConsulConfig
@@ -287,15 +309,17 @@ func TestConsulConfig_Finalize(t *testing.T) {
 					Attempts:   Int(DefaultRetryAttempts),
 				},
 				SSL: &SSLConfig{
-					CaCert:     String(""),
-					CaPath:     String(""),
-					Cert:       String(""),
-					Enabled:    Bool(false),
-					Key:        String(""),
-					ServerName: String(""),
-					Verify:     Bool(true),
+					CaCert:      String(""),
+					CaCertBytes: String(""),
+					CaPath:      String(""),
+					Cert:        String(""),
+					Enabled:     Bool(false),
+					Key:         String(""),
+					ServerName:  String(""),
+					Verify:      Bool(true),
 				},
-				Token: String(""),
+				Token:     String(""),
+				TokenFile: String(""),
 				Transport: &TransportConfig{
 					DialKeepAlive:       TimeDuration(DefaultDialKeepAlive),
 					DialTimeout:         TimeDuration(DefaultDialTimeout),
@@ -303,6 +327,7 @@ func TestConsulConfig_Finalize(t *testing.T) {
 					IdleConnTimeout:     TimeDuration(DefaultIdleConnTimeout),
 					MaxIdleConns:        Int(DefaultMaxIdleConns),
 					MaxIdleConnsPerHost: Int(DefaultMaxIdleConnsPerHost),
+					MaxConnsPerHost:     Int(DefaultMaxConnsPerHost),
 					TLSHandshakeTimeout: TimeDuration(DefaultTLSHandshakeTimeout),
 				},
 			},

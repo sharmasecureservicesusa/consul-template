@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package watch
 
 import (
@@ -27,8 +30,15 @@ type Watcher struct {
 	// errCh is the chan where any errors will be published.
 	errCh chan error
 
+	// serverErrCh is the chan where response errors from the server will be published
+	serverErrCh chan error
+
 	// blockQueryWaitTime is amount of time in seconds to do a blocking query for
 	blockQueryWaitTime time.Duration
+
+	// failLookupErrors triggers error when a dependency Fetch fails to
+	// return data after the first pass.
+	failLookupErrors bool
 
 	// depViewMap is a map of Templates to Views. Templates are keyed by
 	// their string.
@@ -41,10 +51,14 @@ type Watcher struct {
 	// one time instead of polling infinitely.
 	once bool
 
+	// stopped signals if this watcher should stop adding any new dependencies
+	stopped bool
+
 	// retryFuncs specifies the different ways to retry based on the upstream.
 	retryFuncConsul  RetryFunc
 	retryFuncDefault RetryFunc
 	retryFuncVault   RetryFunc
+	retryFuncNomad   RetryFunc
 }
 
 type NewWatcherInput struct {
@@ -60,6 +74,10 @@ type NewWatcherInput struct {
 	// WaitTime is amount of time in seconds to do a blocking query for
 	BlockQueryWaitTime time.Duration
 
+	// FailLookupErrors triggers error when a dependency Fetch fails to
+	// return data after the first pass.
+	FailLookupErrors bool
+
 	// RenewVault indicates if this watcher should renew Vault tokens.
 	RenewVault bool
 
@@ -73,45 +91,27 @@ type NewWatcherInput struct {
 	RetryFuncConsul  RetryFunc
 	RetryFuncDefault RetryFunc
 	RetryFuncVault   RetryFunc
+	RetryFuncNomad   RetryFunc
 }
 
 // NewWatcher creates a new watcher using the given API client.
-func NewWatcher(i *NewWatcherInput) (*Watcher, error) {
+func NewWatcher(i *NewWatcherInput) *Watcher {
 	w := &Watcher{
 		clients:            i.Clients,
 		depViewMap:         make(map[string]*View),
 		dataCh:             make(chan *View, dataBufferSize),
 		errCh:              make(chan error),
+		serverErrCh:        make(chan error),
 		maxStale:           i.MaxStale,
 		once:               i.Once,
 		blockQueryWaitTime: i.BlockQueryWaitTime,
+		failLookupErrors:   i.FailLookupErrors,
 		retryFuncConsul:    i.RetryFuncConsul,
 		retryFuncDefault:   i.RetryFuncDefault,
 		retryFuncVault:     i.RetryFuncVault,
+		retryFuncNomad:     i.RetryFuncNomad,
 	}
-
-	// Start a watcher for the Vault renew if that config was specified
-	if i.RenewVault {
-		vt, err := dep.NewVaultTokenQuery(i.VaultToken)
-		if err != nil {
-			return nil, errors.Wrap(err, "watcher")
-		}
-		if _, err := w.Add(vt); err != nil {
-			return nil, errors.Wrap(err, "watcher")
-		}
-	}
-
-	if len(i.VaultAgentTokenFile) > 0 {
-		vag, err := dep.NewVaultAgentTokenQuery(i.VaultAgentTokenFile)
-		if err != nil {
-			return nil, errors.Wrap(err, "watcher")
-		}
-		if _, err := w.Add(vag); err != nil {
-			return nil, errors.Wrap(err, "watcher")
-		}
-	}
-
-	return w, nil
+	return w
 }
 
 // DataCh returns a read-only channel of Views which is populated when a view
@@ -122,20 +122,37 @@ func (w *Watcher) DataCh() <-chan *View {
 
 // ErrCh returns a read-only channel of errors returned by the upstream.
 func (w *Watcher) ErrCh() <-chan error {
+	if w == nil {
+		return nil
+	}
 	return w.errCh
+}
+
+// ServerErrCh returns a read-only channel of errors returned by the server
+// as a response to each consul-template instance
+func (w *Watcher) ServerErrCh() <-chan error {
+	if w == nil {
+		return nil
+	}
+	return w.serverErrCh
 }
 
 // Add adds the given dependency to the list of monitored dependencies
 // and start the associated view. If the dependency already exists, no action is
 // taken.
 //
-// If the Dependency already existed, it this function will return false. If the
-// view was successfully created, it will return true. If an error occurs while
-// creating the view, it will be returned here (but future errors returned by
-// the view will happen on the channel).
+// If the Dependency already existed or the watcher was concurrently stopped, it
+// this function will return false. If the view was successfully created, it
+// will return true. If an error occurs while creating the view, it will be
+// returned here (but future errors returned by the view will happen on the
+// channel).
 func (w *Watcher) Add(d dep.Dependency) (bool, error) {
 	w.Lock()
 	defer w.Unlock()
+	if w.stopped {
+		log.Printf("[TRACE] (watcher) did not add %s because watcher is stopped", d)
+		return false, nil
+	}
 
 	log.Printf("[DEBUG] (watcher) adding %s", d)
 
@@ -151,6 +168,8 @@ func (w *Watcher) Add(d dep.Dependency) (bool, error) {
 		retryFunc = w.retryFuncConsul
 	case dep.TypeVault:
 		retryFunc = w.retryFuncVault
+	case dep.TypeNomad:
+		retryFunc = w.retryFuncNomad
 	default:
 		retryFunc = w.retryFuncDefault
 	}
@@ -160,6 +179,7 @@ func (w *Watcher) Add(d dep.Dependency) (bool, error) {
 		Clients:            w.clients,
 		MaxStale:           w.maxStale,
 		BlockQueryWaitTime: w.blockQueryWaitTime,
+		FailLookupErrors:   w.failLookupErrors,
 		Once:               w.once,
 		RetryFunc:          retryFunc,
 	})
@@ -170,7 +190,7 @@ func (w *Watcher) Add(d dep.Dependency) (bool, error) {
 	log.Printf("[TRACE] (watcher) %s starting", d)
 
 	w.depViewMap[d.String()] = v
-	go v.poll(w.dataCh, w.errCh)
+	go v.poll(w.dataCh, w.errCh, w.serverErrCh)
 
 	return true, nil
 }
@@ -228,6 +248,9 @@ func (w *Watcher) Size() int {
 // Stop halts this watcher and any currently polling views immediately. If a
 // view was in the middle of a poll, no data will be returned.
 func (w *Watcher) Stop() {
+	if w == nil {
+		return
+	}
 	w.Lock()
 	defer w.Unlock()
 
@@ -246,4 +269,5 @@ func (w *Watcher) Stop() {
 
 	// Close any idle TCP connections
 	w.clients.Stop()
+	w.stopped = true
 }

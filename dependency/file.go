@@ -1,11 +1,12 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -30,7 +31,6 @@ type FileQuery struct {
 
 // NewFileQuery creates a file dependency from the given path.
 func NewFileQuery(s string) (*FileQuery, error) {
-	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, fmt.Errorf("file: invalid format: %q", s)
 	}
@@ -57,7 +57,7 @@ func (d *FileQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{}, 
 
 		log.Printf("[TRACE] %s: reported change", d)
 
-		data, err := ioutil.ReadFile(d.path)
+		data, err := os.ReadFile(d.path)
 		if err != nil {
 			return "", nil, errors.Wrap(err, d.String())
 		}
@@ -113,6 +113,16 @@ func (d *FileQuery) watch(lastStat os.FileInfo) <-chan *watchResult {
 				lastStat.ModTime() != stat.ModTime()
 
 			if changed {
+				// A concurrent write using O_TRUNC may cause stat to show an
+				// intermediate size of 0 before the new content is flushed.
+				// Re-stat after a brief pause to confirm the file is stable.
+				if lastStat != nil {
+					time.Sleep(FileQuerySleepTime)
+					if stat2, err2 := os.Stat(d.path); err2 == nil &&
+						(stat2.Size() != stat.Size() || stat2.ModTime() != stat.ModTime()) {
+						stat = stat2
+					}
+				}
 				select {
 				case <-d.stopCh:
 					return

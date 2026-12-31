@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -8,8 +11,6 @@ import (
 )
 
 func TestDedupConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *DedupConfig
@@ -44,8 +45,6 @@ func TestDedupConfig_Copy(t *testing.T) {
 }
 
 func TestDedupConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *DedupConfig
@@ -185,8 +184,6 @@ func TestDedupConfig_Merge(t *testing.T) {
 }
 
 func TestDedupConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *DedupConfig

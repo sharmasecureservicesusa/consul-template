@@ -1,8 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
 	"fmt"
-	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hashicorp/consul-template/renderer"
 	"github.com/hashicorp/consul-template/signals"
 	"github.com/hashicorp/hcl"
 	homedir "github.com/mitchellh/go-homedir"
@@ -38,10 +41,8 @@ const (
 	DefaultBlockQueryWaitTime = 60 * time.Second
 )
 
-var (
-	// homePath is the location to the user's home directory.
-	homePath, _ = homedir.Dir()
-)
+// homePath is the location to the user's home directory.
+var homePath, _ = homedir.Dir()
 
 // Config is used to configure Consul Template
 type Config struct {
@@ -63,6 +64,9 @@ type Config struct {
 	// LogLevel is the level with which to log for this config.
 	LogLevel *string `mapstructure:"log_level"`
 
+	// FileLog is the configuration for file logging.
+	FileLog *LogFileConfig `mapstructure:"log_file"`
+
 	// MaxStale is the maximum amount of time for staleness from Consul as given
 	// by LastContact. If supplied, Consul Template will query all servers instead
 	// of just the leader.
@@ -81,8 +85,15 @@ type Config struct {
 	// Templates is the list of templates.
 	Templates *TemplateConfigs `mapstructure:"template"`
 
+	// TemplateErrFatal determines whether template errors should cause the
+	// process to exit, or just log and continue.
+	TemplateErrFatal *bool `mapstructure:"template_error_fatal"`
+
 	// Vault is the configuration for connecting to a vault server.
 	Vault *VaultConfig `mapstructure:"vault"`
+
+	// Nomad is the configuration for connecting to a Nomad agent.
+	Nomad *NomadConfig `mapstructure:"nomad"`
 
 	// Wait is the quiescence timers.
 	Wait *WaitConfig `mapstructure:"wait"`
@@ -91,9 +102,33 @@ type Config struct {
 	// Run once, executing each template exactly once, and exit
 	Once bool
 
+	// ParseOnly prevents any rendering and only loads the templates for
+	// checking well formedness.
+	ParseOnly bool
+
 	// BlockQueryWaitTime is amount of time in seconds to do a blocking query for
 	BlockQueryWaitTime *time.Duration `mapstructure:"block_query_wait"`
+
+	// ErrOnFailedLookup, when enabled, will trigger an error if a dependency
+	// fails to return a value.
+	ErrOnFailedLookup bool `mapstructure:"err_on_failed_lookup"`
+
+	// RendererFunc is called whenever the template needs to be written, and
+	// will default to renderer.Render. This is intended for use when embedding
+	// Consul Template in another application
+	RendererFunc renderer.Renderer `mapstructure:"-" json:"-"`
+
+	// ReaderFunc is called whenever the template source is read, and will
+	// default to os.ReadFile. This is intended for use when embedding Consul
+	// Template in another application.
+	ReaderFunc Reader `mapstructure:"-" json:"-"`
 }
+
+// Reader is an interface that is implemented by os.OpenFile. The
+// Config.ReaderFunc requires this interface so that applications that embed
+// Consul Template can have an alternative implementation of os.OpenFile
+// (ex. virtual file, sandboxed reads)
+type Reader func(src string) ([]byte, error)
 
 // Copy returns a deep copy of the current configuration. This is useful because
 // the nested data structures may be shared.
@@ -131,12 +166,20 @@ func (c *Config) Copy() *Config {
 
 	o.ReloadSignal = c.ReloadSignal
 
+	if c.FileLog != nil {
+		o.FileLog = c.FileLog.Copy()
+	}
+
 	if c.Syslog != nil {
 		o.Syslog = c.Syslog.Copy()
 	}
 
 	if c.Templates != nil {
 		o.Templates = c.Templates.Copy()
+	}
+
+	if c.TemplateErrFatal != nil {
+		o.TemplateErrFatal = c.TemplateErrFatal
 	}
 
 	if c.Vault != nil {
@@ -148,8 +191,16 @@ func (c *Config) Copy() *Config {
 	}
 
 	o.Once = c.Once
-
+	o.ParseOnly = c.ParseOnly
+	o.ErrOnFailedLookup = c.ErrOnFailedLookup
 	o.BlockQueryWaitTime = c.BlockQueryWaitTime
+
+	if c.Nomad != nil {
+		o.Nomad = c.Nomad.Copy()
+	}
+
+	o.RendererFunc = c.RendererFunc
+	o.ReaderFunc = c.ReaderFunc
 
 	return &o
 }
@@ -206,12 +257,20 @@ func (c *Config) Merge(o *Config) *Config {
 		r.ReloadSignal = o.ReloadSignal
 	}
 
+	if o.FileLog != nil {
+		r.FileLog = r.FileLog.Merge(o.FileLog)
+	}
+
 	if o.Syslog != nil {
 		r.Syslog = r.Syslog.Merge(o.Syslog)
 	}
 
 	if o.Templates != nil {
 		r.Templates = r.Templates.Merge(o.Templates)
+	}
+
+	if o.TemplateErrFatal != nil {
+		r.TemplateErrFatal = o.TemplateErrFatal
 	}
 
 	if o.Vault != nil {
@@ -227,6 +286,21 @@ func (c *Config) Merge(o *Config) *Config {
 	}
 
 	r.Once = o.Once
+	r.ParseOnly = o.ParseOnly
+	if o.ErrOnFailedLookup {
+		r.ErrOnFailedLookup = o.ErrOnFailedLookup
+	}
+
+	if o.Nomad != nil {
+		r.Nomad = r.Nomad.Merge(o.Nomad)
+	}
+
+	if o.RendererFunc != nil {
+		r.RendererFunc = o.RendererFunc
+	}
+	if o.ReaderFunc != nil {
+		r.ReaderFunc = o.ReaderFunc
+	}
 
 	return r
 }
@@ -256,6 +330,10 @@ func Parse(s string) (*Config, error) {
 		"env",
 		"exec",
 		"exec.env",
+		"log_file",
+		"nomad",
+		"nomad.ssl",
+		"nomad.transport",
 		"ssl",
 		"syslog",
 		"vault",
@@ -327,7 +405,7 @@ func TestConfig(c *Config) *Config {
 // FromFile reads the configuration file at the given path and returns a new
 // Config struct with the data populated.
 func FromFile(path string) (*Config, error) {
-	c, err := ioutil.ReadFile(path)
+	c, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.Wrap(err, "from file: "+path)
 	}
@@ -356,7 +434,7 @@ func FromPath(path string) (*Config, error) {
 	// Recursively parse directories, single load files
 	if stat.Mode().IsDir() {
 		// Ensure the given filepath has at least one config file
-		_, err := ioutil.ReadDir(path)
+		_, err := os.ReadDir(path)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed listing dir: "+path)
 		}
@@ -414,12 +492,15 @@ func (c *Config) GoString() string {
 		"MaxStale:%s, "+
 		"PidFile:%s, "+
 		"ReloadSignal:%s, "+
+		"FileLog:%#v, "+
 		"Syslog:%#v, "+
 		"Templates:%#v, "+
+		"TemplateErrFatal:%#v"+
 		"Vault:%#v, "+
 		"Wait:%#v, "+
 		"Once:%#v, "+
-		"BlockQueryWaitTime:%#v"+
+		"BlockQueryWaitTime:%#v, "+
+		"ErrOnFailedLookup:%#v"+
 		"}",
 		c.Consul,
 		c.Dedup,
@@ -430,12 +511,15 @@ func (c *Config) GoString() string {
 		TimeDurationGoString(c.MaxStale),
 		StringGoString(c.PidFile),
 		SignalGoString(c.ReloadSignal),
+		c.FileLog,
 		c.Syslog,
 		c.Templates,
+		c.TemplateErrFatal,
 		c.Vault,
 		c.Wait,
 		c.Once,
 		TimeDurationGoString(c.BlockQueryWaitTime),
+		c.ErrOnFailedLookup,
 	)
 }
 
@@ -474,6 +558,8 @@ func DefaultConfig() *Config {
 		Dedup:         DefaultDedupConfig(),
 		DefaultDelims: DefaultDefaultDelims(),
 		Exec:          DefaultExecConfig(),
+		FileLog:       DefaultLogFileConfig(),
+		Nomad:         DefaultNomadConfig(),
 		Syslog:        DefaultSyslogConfig(),
 		Templates:     DefaultTemplateConfigs(),
 		Vault:         DefaultVaultConfig(),
@@ -517,6 +603,7 @@ func (c *Config) Finalize() {
 		c.LogLevel = stringFromEnv([]string{
 			"CT_LOG",
 			"CONSUL_TEMPLATE_LOG",
+			"CONSUL_TEMPLATE_LOG_LEVEL",
 		}, DefaultLogLevel)
 	}
 
@@ -532,6 +619,16 @@ func (c *Config) Finalize() {
 		c.ReloadSignal = Signal(DefaultReloadSignal)
 	}
 
+	if c.FileLog == nil {
+		c.FileLog = DefaultLogFileConfig()
+	}
+	c.FileLog.Finalize()
+
+	if c.Nomad == nil {
+		c.Nomad = DefaultNomadConfig()
+	}
+	c.Nomad.Finalize()
+
 	if c.Syslog == nil {
 		c.Syslog = DefaultSyslogConfig()
 	}
@@ -539,6 +636,11 @@ func (c *Config) Finalize() {
 
 	if c.Templates == nil {
 		c.Templates = DefaultTemplateConfigs()
+	}
+	for _, tmpl := range *c.Templates {
+		if tmpl.ErrFatal == nil {
+			tmpl.ErrFatal = c.TemplateErrFatal
+		}
 	}
 	c.Templates.Finalize()
 
@@ -561,6 +663,13 @@ func (c *Config) Finalize() {
 	if c.BlockQueryWaitTime == nil {
 		c.BlockQueryWaitTime = TimeDuration(DefaultBlockQueryWaitTime)
 	}
+
+	if c.RendererFunc == nil {
+		c.RendererFunc = renderer.Render
+	}
+	if c.ReaderFunc == nil {
+		c.ReaderFunc = os.ReadFile
+	}
 }
 
 func stringFromEnv(list []string, def string) *string {
@@ -574,7 +683,7 @@ func stringFromEnv(list []string, def string) *string {
 
 func stringFromFile(list []string, def string) *string {
 	for _, s := range list {
-		c, err := ioutil.ReadFile(s)
+		c, err := os.ReadFile(s)
 		if err == nil {
 			return String(strings.TrimSpace(string(c)))
 		}

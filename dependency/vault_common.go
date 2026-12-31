@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -5,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/vault/api"
@@ -12,7 +16,10 @@ import (
 
 var (
 	// VaultDefaultLeaseDuration is the default lease duration in seconds.
-	VaultDefaultLeaseDuration = 5 * time.Minute
+	VaultDefaultLeaseDuration      time.Duration
+	onceVaultDefaultLeaseDuration  sync.Once
+	VaultLeaseRenewalThreshold     float64
+	onceVaultLeaseRenewalThreshold sync.Once
 )
 
 // Secret is the structure returned for every secret within Vault.
@@ -64,7 +71,6 @@ type SecretWrapInfo struct {
 	WrappedAccessor string
 }
 
-//
 type renewer interface {
 	Dependency
 	stopChan() chan struct{}
@@ -75,8 +81,12 @@ func renewSecret(clients *ClientSet, d renewer) error {
 	log.Printf("[TRACE] %s: starting renewer", d)
 
 	secret, vaultSecret := d.secrets()
-	renewer, err := clients.Vault().NewRenewer(&api.RenewerInput{
+	renewer, err := clients.Vault().NewLifetimeWatcher(&api.LifetimeWatcherInput{
 		Secret: vaultSecret,
+		// RenewBehaviorIgnoreErrors retries transient renewal failures with
+		// exponential backoff (10s→5m) until the original lease expires,
+		// rather than exiting the watcher immediately on the first error.
+		RenewBehavior: api.RenewBehaviorIgnoreErrors,
 	})
 	if err != nil {
 		return err
@@ -103,8 +113,8 @@ func renewSecret(clients *ClientSet, d renewer) error {
 }
 
 // leaseCheckWait accepts a secret and returns the recommended amount of
-// time to sleep.
-func leaseCheckWait(s *Secret) time.Duration {
+// time to sleep. Returns an error if TTL=0 to trigger retry mechanism.
+func leaseCheckWait(s *Secret) (time.Duration, error) {
 	// Handle whether this is an auth or a regular secret.
 	base := s.LeaseDuration
 	if s.Auth != nil && s.Auth.LeaseDuration > 0 {
@@ -136,11 +146,15 @@ func leaseCheckWait(s *Secret) time.Duration {
 	var rotatingSecret bool
 	if _, ok := s.Data["rotation_period"]; ok && s.LeaseID == "" {
 		if ttlInterface, ok := s.Data["ttl"]; ok {
-			if ttlData, err := ttlInterface.(json.Number).Int64(); err == nil {
+			if ttlData, err := ttlInterface.(json.Number).Int64(); err == nil && ttlData > 0 {
 				log.Printf("[DEBUG] Found rotation_period and set lease duration to %d seconds", ttlData)
 				// Add a second for cushion
 				base = int(ttlData) + 1
 				rotatingSecret = true
+			} else if err == nil && ttlData == 0 {
+				// TTL is 0, return error to trigger retry mechanism
+				log.Printf("[DEBUG] Found rotation_period with ttl=0, returning error to trigger retry")
+				return 0, fmt.Errorf("vault rotating secret returned ttl=0, will retry")
 			}
 		}
 	}
@@ -164,12 +178,22 @@ func leaseCheckWait(s *Secret) time.Duration {
 		// If the secret doesn't have a rotation period, this is a non-renewable leased
 		// secret.
 		// For non-renewable leases set the renew duration to use much of the secret
-		// lease as possible. Use a stagger over 85%-95% of the lease duration so that
-		// many clients do not hit Vault simultaneously.
-		sleep = sleep * (.85 + rand.Float64()*0.1)
+		// lease as possible. Use a stagger over the configured threshold
+		// fraction of the lease duration so that many clients do not hit
+		// Vault simultaneously.
+		finalFraction := VaultLeaseRenewalThreshold + (rand.Float64()-0.5)*0.1
+		if finalFraction >= 1.0 || finalFraction <= 0.0 {
+			// If the fraction randomly winds up outside of (0.0-1.0), clamp
+			// back down to the VaultLeaseRenewalThreshold provided by the user,
+			// since a) the user picked that value, so they should be
+			// comfortable with it, and b) it should not skew the staggering too
+			// much
+			finalFraction = VaultLeaseRenewalThreshold
+		}
+		sleep = sleep * finalFraction
 	}
 
-	return time.Duration(sleep)
+	return time.Duration(sleep), nil
 }
 
 // printVaultWarnings prints warnings for a given dependency.
@@ -287,8 +311,7 @@ func isKVv2(client *api.Client, path string) (string, bool, error) {
 	client.SetOutputCurlString(false)
 	defer client.SetOutputCurlString(currentOutputCurlString)
 
-	r := client.NewRequest("GET", "/v1/sys/internal/ui/mounts/"+path)
-	resp, err := client.RawRequest(r)
+	resp, err := client.Logical().ReadRaw("sys/internal/ui/mounts/" + path)
 	if resp != nil {
 		defer resp.Body.Close()
 	}
@@ -340,4 +363,20 @@ func isKVv2(client *api.Client, path string) (string, bool, error) {
 	}
 
 	return mountPath, false, nil
+}
+
+// Make sure to only set VaultDefaultLeaseDuration once
+func SetVaultDefaultLeaseDuration(t time.Duration) {
+	set := func() {
+		VaultDefaultLeaseDuration = t
+	}
+	onceVaultDefaultLeaseDuration.Do(set)
+}
+
+// Make sure to only set VaultLeaseRenewalThreshold once
+func SetVaultLeaseRenewalThreshold(f float64) {
+	set := func() {
+		VaultLeaseRenewalThreshold = f
+	}
+	onceVaultLeaseRenewalThreshold.Do(set)
 }

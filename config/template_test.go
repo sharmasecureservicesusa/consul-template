@@ -1,15 +1,17 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
 	"fmt"
 	"reflect"
 	"testing"
+	"text/template"
 	"time"
 )
 
 func TestTemplateConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *TemplateConfig
@@ -25,18 +27,19 @@ func TestTemplateConfig_Copy(t *testing.T) {
 		{
 			"same_enabled",
 			&TemplateConfig{
-				Backup:         Bool(true),
-				Command:        String("command"),
-				CommandTimeout: TimeDuration(10 * time.Second),
-				Contents:       String("contents"),
-				CreateDestDirs: Bool(true),
-				Destination:    String("destination"),
-				Exec:           &ExecConfig{Command: String("command")},
-				Perms:          FileMode(0600),
-				Source:         String("source"),
-				Wait:           &WaitConfig{Min: TimeDuration(10)},
-				LeftDelim:      String("left_delim"),
-				RightDelim:     String("right_delim"),
+				Backup:                   Bool(true),
+				Command:                  []string{"command"},
+				CommandTimeout:           TimeDuration(10 * time.Second),
+				Contents:                 String("contents"),
+				CreateDestDirs:           Bool(true),
+				Destination:              String("destination"),
+				Exec:                     &ExecConfig{Command: []string{"command"}},
+				Perms:                    FileMode(0o600),
+				Source:                   String("source"),
+				Wait:                     &WaitConfig{Min: TimeDuration(10)},
+				LeftDelim:                String("left_delim"),
+				RightDelim:               String("right_delim"),
+				MapToEnvironmentVariable: String(""),
 			},
 		},
 	}
@@ -52,8 +55,6 @@ func TestTemplateConfig_Copy(t *testing.T) {
 }
 
 func TestTemplateConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *TemplateConfig
@@ -110,27 +111,27 @@ func TestTemplateConfig_Merge(t *testing.T) {
 		},
 		{
 			"command_overrides",
-			&TemplateConfig{Command: String("command")},
-			&TemplateConfig{Command: String("")},
-			&TemplateConfig{Command: String("")},
+			&TemplateConfig{Command: []string{"command"}},
+			&TemplateConfig{Command: []string{}},
+			&TemplateConfig{Command: []string{}},
 		},
 		{
 			"command_empty_one",
-			&TemplateConfig{Command: String("command")},
+			&TemplateConfig{Command: []string{"command"}},
 			&TemplateConfig{},
-			&TemplateConfig{Command: String("command")},
+			&TemplateConfig{Command: []string{"command"}},
 		},
 		{
 			"command_empty_two",
 			&TemplateConfig{},
-			&TemplateConfig{Command: String("command")},
-			&TemplateConfig{Command: String("command")},
+			&TemplateConfig{Command: []string{"command"}},
+			&TemplateConfig{Command: []string{"command"}},
 		},
 		{
 			"command_same",
-			&TemplateConfig{Command: String("command")},
-			&TemplateConfig{Command: String("command")},
-			&TemplateConfig{Command: String("command")},
+			&TemplateConfig{Command: []string{"command"}},
+			&TemplateConfig{Command: []string{"command"}},
+			&TemplateConfig{Command: []string{"command"}},
 		},
 		{
 			"command_timeout_overrides",
@@ -254,51 +255,51 @@ func TestTemplateConfig_Merge(t *testing.T) {
 		},
 		{
 			"exec_overrides",
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("")}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("")}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{}}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{}}},
 		},
 		{
 			"exec_empty_one",
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
 			&TemplateConfig{Exec: &ExecConfig{}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
 		},
 		{
 			"exec_empty_two",
 			&TemplateConfig{Exec: &ExecConfig{}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
 		},
 		{
 			"exec_same",
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
-			&TemplateConfig{Exec: &ExecConfig{Command: String("command")}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
+			&TemplateConfig{Exec: &ExecConfig{Command: []string{"command"}}},
 		},
 		{
 			"perms_overrides",
-			&TemplateConfig{Perms: FileMode(0600)},
-			&TemplateConfig{Perms: FileMode(0000)},
-			&TemplateConfig{Perms: FileMode(0000)},
+			&TemplateConfig{Perms: FileMode(0o600)},
+			&TemplateConfig{Perms: FileMode(0o000)},
+			&TemplateConfig{Perms: FileMode(0o000)},
 		},
 		{
 			"perms_empty_one",
-			&TemplateConfig{Perms: FileMode(0600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
 			&TemplateConfig{},
-			&TemplateConfig{Perms: FileMode(0600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
 		},
 		{
 			"perms_empty_two",
 			&TemplateConfig{},
-			&TemplateConfig{Perms: FileMode(0600)},
-			&TemplateConfig{Perms: FileMode(0600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
 		},
 		{
 			"perms_same",
-			&TemplateConfig{Perms: FileMode(0600)},
-			&TemplateConfig{Perms: FileMode(0600)},
-			&TemplateConfig{Perms: FileMode(0600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
+			&TemplateConfig{Perms: FileMode(0o600)},
 		},
 		{
 			"source_overrides",
@@ -396,6 +397,24 @@ func TestTemplateConfig_Merge(t *testing.T) {
 			&TemplateConfig{RightDelim: String("right_delim")},
 			&TemplateConfig{RightDelim: String("right_delim")},
 		},
+		{
+			"map_to_env_var_empty_one",
+			&TemplateConfig{MapToEnvironmentVariable: String("FOO")},
+			&TemplateConfig{},
+			&TemplateConfig{MapToEnvironmentVariable: String("FOO")},
+		},
+		{
+			"map_to_env_var_empty_two",
+			&TemplateConfig{},
+			&TemplateConfig{MapToEnvironmentVariable: String("FOO")},
+			&TemplateConfig{MapToEnvironmentVariable: String("FOO")},
+		},
+		{
+			"map_to_env_var_override",
+			&TemplateConfig{MapToEnvironmentVariable: String("FOO")},
+			&TemplateConfig{MapToEnvironmentVariable: String("BAR")},
+			&TemplateConfig{MapToEnvironmentVariable: String("BAR")},
+		},
 	}
 
 	for i, tc := range cases {
@@ -409,8 +428,6 @@ func TestTemplateConfig_Merge(t *testing.T) {
 }
 
 func TestTemplateConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *TemplateConfig
@@ -421,14 +438,15 @@ func TestTemplateConfig_Finalize(t *testing.T) {
 			&TemplateConfig{},
 			&TemplateConfig{
 				Backup:         Bool(false),
-				Command:        String(""),
+				Command:        []string{},
 				CommandTimeout: TimeDuration(DefaultTemplateCommandTimeout),
 				Contents:       String(""),
 				CreateDestDirs: Bool(true),
 				Destination:    String(""),
 				ErrMissingKey:  Bool(false),
+				ErrFatal:       Bool(true),
 				Exec: &ExecConfig{
-					Command: String(""),
+					Command: []string{},
 					Enabled: Bool(false),
 					Env: &EnvConfig{
 						Denylist:            []string{},
@@ -453,9 +471,11 @@ func TestTemplateConfig_Finalize(t *testing.T) {
 				},
 				LeftDelim:                  String(""),
 				RightDelim:                 String(""),
+				ExtFuncMap:                 template.FuncMap{},
 				FunctionDenylist:           []string{},
 				FunctionDenylistDeprecated: []string{},
 				SandboxPath:                String(""),
+				MapToEnvironmentVariable:   String(""),
 			},
 		},
 	}
@@ -471,8 +491,6 @@ func TestTemplateConfig_Finalize(t *testing.T) {
 }
 
 func TestTemplateConfig_Display(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		c    *TemplateConfig
@@ -505,6 +523,21 @@ func TestTemplateConfig_Display(t *testing.T) {
 			},
 			`"/var/my.tpl" => "/var/my.txt"`,
 		},
+		{
+			"with_environment_variable",
+			&TemplateConfig{
+				MapToEnvironmentVariable: String("FOO"),
+			},
+			`"" => "FOO"`,
+		},
+		{
+			"with_environment_variable_and_contents",
+			&TemplateConfig{
+				MapToEnvironmentVariable: String("FOO"),
+				Contents:                 String("hello"),
+			},
+			`"(dynamic)" => "FOO"`,
+		},
 	}
 
 	for i, tc := range cases {
@@ -518,8 +551,6 @@ func TestTemplateConfig_Display(t *testing.T) {
 }
 
 func TestParseTemplateConfig(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string
@@ -539,12 +570,24 @@ func TestParseTemplateConfig(t *testing.T) {
 			true,
 		},
 		{
+			"colon_only",
+			":",
+			nil,
+			true,
+		},
+		{
+			"multiple_colons_only",
+			":::",
+			nil,
+			true,
+		},
+		{
 			"default",
 			"/tmp/a.txt:/tmp/b.txt:command",
 			&TemplateConfig{
 				Source:      String("/tmp/a.txt"),
 				Destination: String("/tmp/b.txt"),
-				Command:     String("command"),
+				Command:     []string{"command"},
 			},
 			false,
 		},
@@ -570,7 +613,7 @@ func TestParseTemplateConfig(t *testing.T) {
 			&TemplateConfig{
 				Source:      String(`C:\abc\123`),
 				Destination: String(`D:\xyz\789`),
-				Command:     String(`command`),
+				Command:     []string{`command`},
 			},
 			false,
 		},
@@ -580,7 +623,7 @@ func TestParseTemplateConfig(t *testing.T) {
 			&TemplateConfig{
 				Source:      String(`C:\abc\123`),
 				Destination: String(`D:\xyz\789`),
-				Command:     String(`sub:command`),
+				Command:     []string{`sub:command`},
 			},
 			false,
 		},

@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -15,8 +18,6 @@ import (
 )
 
 func TestNewVaultReadQuery(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string
@@ -87,14 +88,12 @@ func TestNewVaultReadQuery(t *testing.T) {
 }
 
 func TestVaultReadQuery_Fetch_KVv1(t *testing.T) {
-	t.Parallel()
-
 	clients, vault := testVaultServer(t, "read_fetch_v1", "1")
 	secretsPath := vault.secretsPath
 	// Enable v1 kv for versioned secrets
 	vc := clients.Vault()
-	if err := vc.Sys().TuneMount(secretsPath, api.MountConfigInput{
-		Options: map[string]string{
+	if err := vc.Sys().TuneMountAllowNil(secretsPath, api.TuneMountConfigInput{
+		Options: &map[string]string{
 			"version": "1",
 		},
 	}); err != nil {
@@ -211,15 +210,12 @@ func TestVaultReadQuery_Fetch_KVv1(t *testing.T) {
 		dataCh := make(chan interface{}, 1)
 		errCh := make(chan error, 1)
 		go func() {
-			for {
-				data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
-				if err != nil {
-					errCh <- err
-					return
-				}
-				dataCh <- data
+			data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
+			if err != nil {
+				errCh <- err
 				return
 			}
+			dataCh <- data
 		}()
 
 		select {
@@ -264,8 +260,6 @@ func TestVaultReadQuery_Fetch_KVv1(t *testing.T) {
 }
 
 func TestVaultReadQuery_Fetch_KVv2(t *testing.T) {
-	t.Parallel()
-
 	clients, vault := testVaultServer(t, "read_fetch_v2", "2")
 	secretsPath := vault.secretsPath
 
@@ -498,15 +492,12 @@ func TestVaultReadQuery_Fetch_KVv2(t *testing.T) {
 			dataCh := make(chan interface{}, 1)
 			errCh := make(chan error, 1)
 			go func() {
-				for {
-					data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
-					if err != nil {
-						errCh <- err
-						return
-					}
-					dataCh <- data
+				data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
+				if err != nil {
+					errCh <- err
 					return
 				}
+				dataCh <- data
 			}()
 
 			select {
@@ -521,18 +512,10 @@ func TestVaultReadQuery_Fetch_KVv2(t *testing.T) {
 // TestVaultReadQuery_Fetch_PKI_Anonymous asserts that vault.read can fetch a
 // pki ca public cert even even when running unauthenticated client.
 func TestVaultReadQuery_Fetch_PKI_Anonymous(t *testing.T) {
-	t.Parallel()
 	clients := testClients
 
-	err := clients.Vault().Sys().Mount("pki", &api.MountInput{
-		Type: "pki",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	vc := clients.Vault()
-	_, err = vc.Logical().Write("sys/policies/acl/secrets-only",
+	_, err := vc.Logical().Write("sys/policies/acl/secrets-only",
 		map[string]interface{}{
 			"policy": `path "secret/*" { capabilities = ["create", "read"] }`,
 		})
@@ -540,21 +523,18 @@ func TestVaultReadQuery_Fetch_PKI_Anonymous(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = vc.Logical().Write("pki/root/generate/internal",
-		map[string]interface{}{
-			"common_name": "example.com",
-			"ttl":         "24h",
-		})
-
 	anonClient := NewClientSet()
 	anonClient.CreateVaultClient(&CreateVaultClientInput{
 		Address: vaultAddr,
 		Token:   "",
 	})
 	_, err = anonClient.vault.client.Auth().Token().LookupSelf()
-	if err == nil || !strings.Contains(err.Error(), "missing client token") {
+	// 'missing client token' vault <1.9.7, 'permission denied' vault >1.10.0
+	if err == nil ||
+		(!strings.Contains(err.Error(), "missing client token") &&
+			!strings.Contains(err.Error(), "permission denied")) {
 		// check environment for VAULT_TOKEN
-		t.Fatalf("expected a missing client token error but found: %v", err)
+		t.Fatalf("expected a 'missing client token' (vault < 1.10) or 'permission denied' error but found: %v", err)
 	}
 
 	d, err := NewVaultReadQuery("pki/cert/ca")
@@ -571,6 +551,7 @@ func TestVaultReadQuery_Fetch_PKI_Anonymous(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected secret but found %v", reflect.TypeOf(act))
 	}
+
 	cert, ok := sec.Data["certificate"].(string)
 	if !ok || !strings.Contains(cert, "BEGIN") {
 		t.Fatalf("expected a cert but found: %v", cert)
@@ -580,8 +561,6 @@ func TestVaultReadQuery_Fetch_PKI_Anonymous(t *testing.T) {
 // TestVaultReadQuery_Fetch_NonSecrets asserts that vault.read can fetch a
 // non-secret
 func TestVaultReadQuery_Fetch_NonSecrets(t *testing.T) {
-	t.Parallel()
-
 	var err error
 
 	clients := testClients
@@ -589,8 +568,8 @@ func TestVaultReadQuery_Fetch_NonSecrets(t *testing.T) {
 	vc := clients.Vault()
 
 	err = vc.Sys().EnableAuth("approle", "approle", "")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil && !strings.Contains(err.Error(), "path is already in use") {
+		t.Fatalf("(%T) %s\n", err, err)
 	}
 
 	_, err = vc.Logical().Write("auth/approle/role/my-approle", nil)
@@ -603,6 +582,9 @@ func TestVaultReadQuery_Fetch_NonSecrets(t *testing.T) {
 		map[string]interface{}{
 			"policy": `path "auth/approle/role/my-approle/role-id" { capabilities = ["read"] }`,
 		})
+	if err != nil {
+		t.Fatal(err)
+	}
 	secret, err := vc.Auth().Token().Create(&api.TokenCreateRequest{
 		Policies: []string{"operator"},
 	})
@@ -640,8 +622,6 @@ func TestVaultReadQuery_Fetch_NonSecrets(t *testing.T) {
 }
 
 func TestVaultReadQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string
@@ -651,6 +631,11 @@ func TestVaultReadQuery_String(t *testing.T) {
 			"path",
 			"path",
 			"vault.read(path)",
+		},
+		{
+			"path_version",
+			"path?version=3",
+			"vault.read(path.v3)",
 		},
 	}
 
@@ -667,67 +652,230 @@ func TestVaultReadQuery_String(t *testing.T) {
 
 func TestShimKVv2Path(t *testing.T) {
 	cases := []struct {
-		name      string
-		path      string
-		mountPath string
-		expected  string
+		name            string
+		path            string
+		mountPath       string
+		expected        string
+		clientNamespace string
 	}{
 		{
 			"full path",
 			"secret/data/foo/bar",
 			"secret/",
 			"secret/data/foo/bar",
+			"",
 		}, {
 			"data prefix added",
 			"secret/foo/bar",
 			"secret/",
 			"secret/data/foo/bar",
+			"",
 		}, {
 			"full path with data* in subpath",
 			"secret/data/datafoo/bar",
 			"secret/",
 			"secret/data/datafoo/bar",
+			"",
 		}, {
 			"prefix added with data* in subpath",
 			"secret/datafoo/bar",
 			"secret/",
 			"secret/data/datafoo/bar",
+			"",
 		}, {
 			"prefix added with *data in subpath",
 			"secret/foodata/foo/bar",
 			"secret/",
 			"secret/data/foodata/foo/bar",
+			"",
 		}, {
 			"prefix not added to metadata",
 			"secret/metadata/foo/bar",
 			"secret/",
 			"secret/metadata/foo/bar",
+			"",
 		}, {
 			"prefix added with metadata* in subpath",
 			"secret/metadatafoo/foo/bar",
 			"secret/",
 			"secret/data/metadatafoo/foo/bar",
+			"",
 		}, {
 			"prefix added with *metadata in subpath",
 			"secret/foometadata/foo/bar",
 			"secret/",
 			"secret/data/foometadata/foo/bar",
-		}, {
+			"",
+		},
+		{
+			"prefix not added to subkeys",
+			"secret/subkeys/foo",
+			"secret/",
+			"secret/subkeys/foo",
+			"",
+		},
+		{
+			"prefix added with subkeys* in subpath",
+			"secret/subkeysfoo/foo/bar",
+			"secret/",
+			"secret/data/subkeysfoo/foo/bar",
+			"",
+		},
+		{
 			"prefix added to mount path",
 			"secret/",
 			"secret/",
 			"secret/data",
+			"",
 		}, {
 			"prefix added to mount path not exact match",
 			"secret",
 			"secret/",
 			"secret/data",
+			"",
+		},
+		{
+			"raw path contains partial namespace, not adjusted",
+			"c/secret/foo",
+			"a/b/c/secret/",
+			"c/secret/data/foo",
+			"a/b",
+		},
+		{
+			"raw path contains partial namespace, adjusted",
+			"c/secret/data/foo",
+			"a/b/c/secret/",
+			"c/secret/data/foo",
+			"a/b",
+		},
+		{
+			"raw path contains partial namespace, and 'data' in secret path, not adjusted",
+			"c/secret/random/data/here",
+			"a/b/c/secret/",
+			"c/secret/data/random/data/here",
+			"a/b",
+		}, {
+			"raw path contains partial namespace, and 'data' in secret path, adjusted",
+			"c/secret/data/random/data/here",
+			"a/b/c/secret/",
+			"c/secret/data/random/data/here",
+			"a/b",
+		},
+		{
+			"raw path contains partial namespace, nested namespace has same name, adjusted",
+			"a/secret/data/foo",
+			"a/a/secret/",
+			"a/secret/data/foo",
+			"a/",
+		},
+		{
+			"raw path contains namespace with same name as mount path",
+			"secret/data/foo",
+			"secret/secret/",
+			"secret/data/foo",
+			"secret/",
+		},
+		{
+			"raw path contains namespace with same name as mount path without 'data'",
+			"secret/foo",
+			"secret/secret/",
+			"secret/data/foo",
+			"secret/",
+		},
+		{
+			"raw path contains namespace with same name as mount path without 'data', no client ns",
+			"secret/secret/foo",
+			"secret/secret/",
+			"secret/secret/data/foo",
+			"",
+		},
+		{
+			"raw path contains namespace with same name as mount path without 'data', no client ns, no with data",
+			"secret/secret/data/foo",
+			"secret/secret/",
+			"secret/secret/data/foo",
+			"",
+		},
+		{
+			"raw path contains namespace with equal name to mount path",
+			"shared-name/secret",
+			"shared-name/",
+			"shared-name/data/secret",
+			"shared-name/",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			actual := shimKVv2Path(tc.path, tc.mountPath)
+			actual := shimKVv2Path(tc.path, tc.mountPath, tc.clientNamespace)
 			assert.Equal(t, tc.expected, actual)
 		})
 	}
+}
+
+// TestDeletedKVv2 tests that deletedKVv2 returns true and false
+// in the correct scenarios.
+func TestDeletedKVv2(t *testing.T) {
+	// Intentionally using string literals here since they are taken
+	// directly from Vault's API.
+	assert.True(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": "2022-06-15T20:23:40.067093Z",
+			},
+		},
+	}))
+	assert.True(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": "2019-06-19T20:56:35.662563Z",
+			},
+		},
+	}))
+
+	// It should work with any RFC3339 formatted string
+	assert.True(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": time.Now().Add(-1 * time.Hour).Format(time.RFC3339),
+			},
+		},
+	}))
+
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": time.Now().Add(time.Hour).String(),
+			},
+		},
+	}))
+
+	// Edge cases:
+	assert.False(t, deletedKVv2(&api.Secret{}))
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{},
+		},
+	}))
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": "",
+			},
+		},
+	}))
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"deletion_time": "foo",
+			},
+		},
+	}))
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{
+			"metadata": "not an interface",
+		},
+	}))
+	assert.False(t, deletedKVv2(&api.Secret{
+		Data: map[string]interface{}{},
+	}))
 }

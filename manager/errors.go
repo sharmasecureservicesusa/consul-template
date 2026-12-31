@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package manager
 
 import "fmt"
@@ -7,8 +10,10 @@ type ErrExitable interface {
 	ExitStatus() int
 }
 
-var _ error = new(ErrChildDied)
-var _ ErrExitable = new(ErrChildDied)
+var (
+	_ error       = new(ErrChildDied)
+	_ ErrExitable = new(ErrChildDied)
+)
 
 // ErrChildDied is the error returned when the child process prematurely dies.
 type ErrChildDied struct {
@@ -22,7 +27,7 @@ func NewErrChildDied(c int) *ErrChildDied {
 
 // Error implements the error interface.
 func (e *ErrChildDied) Error() string {
-	return fmt.Sprintf("child process died with exit code %d", e.code)
+	return fmt.Sprintf("child process exited with code %d", e.code)
 }
 
 // ExitStatus implements the ErrExitable interface.

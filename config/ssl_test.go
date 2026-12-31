@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -7,8 +10,6 @@ import (
 )
 
 func TestSSLConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *SSLConfig
@@ -24,13 +25,14 @@ func TestSSLConfig_Copy(t *testing.T) {
 		{
 			"same_enabled",
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Verify:     Bool(true),
-				CaCert:     String("ca_cert"),
-				CaPath:     String("ca_path"),
-				Cert:       String("cert"),
-				Key:        String("key"),
-				ServerName: String("server_name"),
+				Enabled:     Bool(true),
+				Verify:      Bool(true),
+				CaCert:      String("ca_cert"),
+				CaCertBytes: String("ca_cert_bytes"),
+				CaPath:      String("ca_path"),
+				Cert:        String("cert"),
+				Key:         String("key"),
+				ServerName:  String("server_name"),
 			},
 		},
 	}
@@ -46,8 +48,6 @@ func TestSSLConfig_Copy(t *testing.T) {
 }
 
 func TestSSLConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *SSLConfig
@@ -199,6 +199,30 @@ func TestSSLConfig_Merge(t *testing.T) {
 			&SSLConfig{CaCert: String("ca_cert")},
 		},
 		{
+			"ca_cert_bytes_overrides",
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+			&SSLConfig{CaCertBytes: String("")},
+			&SSLConfig{CaCertBytes: String("")},
+		},
+		{
+			"ca_cert_bytes_empty_one",
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+			&SSLConfig{},
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+		},
+		{
+			"ca_cert_bytes_empty_two",
+			&SSLConfig{},
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+		},
+		{
+			"ca_cert_bytes_same",
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+			&SSLConfig{CaCertBytes: String("ca_cert_bytes")},
+		},
+		{
 			"ca_path_overrides",
 			&SSLConfig{CaPath: String("ca_path")},
 			&SSLConfig{CaPath: String("")},
@@ -259,8 +283,6 @@ func TestSSLConfig_Merge(t *testing.T) {
 }
 
 func TestSSLConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *SSLConfig
@@ -270,13 +292,14 @@ func TestSSLConfig_Finalize(t *testing.T) {
 			"empty",
 			&SSLConfig{},
 			&SSLConfig{
-				Enabled:    Bool(false),
-				Cert:       String(""),
-				CaCert:     String(""),
-				CaPath:     String(""),
-				Key:        String(""),
-				ServerName: String(""),
-				Verify:     Bool(true),
+				Enabled:     Bool(false),
+				Cert:        String(""),
+				CaCert:      String(""),
+				CaCertBytes: String(""),
+				CaPath:      String(""),
+				Key:         String(""),
+				ServerName:  String(""),
+				Verify:      Bool(true),
 			},
 		},
 		{
@@ -285,13 +308,14 @@ func TestSSLConfig_Finalize(t *testing.T) {
 				Cert: String("cert"),
 			},
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Cert:       String("cert"),
-				CaCert:     String(""),
-				CaPath:     String(""),
-				Key:        String(""),
-				ServerName: String(""),
-				Verify:     Bool(true),
+				Enabled:     Bool(true),
+				Cert:        String("cert"),
+				CaCert:      String(""),
+				CaCertBytes: String(""),
+				CaPath:      String(""),
+				Key:         String(""),
+				ServerName:  String(""),
+				Verify:      Bool(true),
 			},
 		},
 		{
@@ -300,13 +324,30 @@ func TestSSLConfig_Finalize(t *testing.T) {
 				CaCert: String("ca_cert"),
 			},
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Cert:       String(""),
-				CaCert:     String("ca_cert"),
-				CaPath:     String(""),
-				Key:        String(""),
-				ServerName: String(""),
-				Verify:     Bool(true),
+				Enabled:     Bool(true),
+				Cert:        String(""),
+				CaCert:      String("ca_cert"),
+				CaCertBytes: String(""),
+				CaPath:      String(""),
+				Key:         String(""),
+				ServerName:  String(""),
+				Verify:      Bool(true),
+			},
+		},
+		{
+			"with_ca_cert_bytes",
+			&SSLConfig{
+				CaCertBytes: String("ca_cert_bytes"),
+			},
+			&SSLConfig{
+				Enabled:     Bool(true),
+				Cert:        String(""),
+				CaCert:      String(""),
+				CaCertBytes: String("ca_cert_bytes"),
+				CaPath:      String(""),
+				Key:         String(""),
+				ServerName:  String(""),
+				Verify:      Bool(true),
 			},
 		},
 		{
@@ -315,13 +356,14 @@ func TestSSLConfig_Finalize(t *testing.T) {
 				CaPath: String("ca_path"),
 			},
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Cert:       String(""),
-				CaCert:     String(""),
-				CaPath:     String("ca_path"),
-				Key:        String(""),
-				ServerName: String(""),
-				Verify:     Bool(true),
+				Enabled:     Bool(true),
+				Cert:        String(""),
+				CaCert:      String(""),
+				CaCertBytes: String(""),
+				CaPath:      String("ca_path"),
+				Key:         String(""),
+				ServerName:  String(""),
+				Verify:      Bool(true),
 			},
 		},
 		{
@@ -330,13 +372,14 @@ func TestSSLConfig_Finalize(t *testing.T) {
 				Key: String("key"),
 			},
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Cert:       String(""),
-				CaCert:     String(""),
-				CaPath:     String(""),
-				Key:        String("key"),
-				ServerName: String(""),
-				Verify:     Bool(true),
+				Enabled:     Bool(true),
+				Cert:        String(""),
+				CaCert:      String(""),
+				CaCertBytes: String(""),
+				CaPath:      String(""),
+				Key:         String("key"),
+				ServerName:  String(""),
+				Verify:      Bool(true),
 			},
 		},
 		{
@@ -345,13 +388,14 @@ func TestSSLConfig_Finalize(t *testing.T) {
 				ServerName: String("server_name"),
 			},
 			&SSLConfig{
-				Enabled:    Bool(true),
-				Cert:       String(""),
-				CaCert:     String(""),
-				CaPath:     String(""),
-				Key:        String(""),
-				ServerName: String("server_name"),
-				Verify:     Bool(true),
+				Enabled:     Bool(true),
+				Cert:        String(""),
+				CaCert:      String(""),
+				CaCertBytes: String(""),
+				CaPath:      String(""),
+				Key:         String(""),
+				ServerName:  String("server_name"),
+				Verify:      Bool(true),
 			},
 		},
 	}

@@ -1,14 +1,18 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"reflect"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/consul-template/signals"
 	"github.com/hashicorp/vault/api"
 )
 
@@ -17,13 +21,13 @@ func TestMain(m *testing.M) {
 	os.Unsetenv("VAULT_ADDR")
 	os.Unsetenv("VAULT_TOKEN")
 	os.Unsetenv("VAULT_DEV_ROOT_TOKEN_ID")
-	homePath, _ = ioutil.TempDir("", "")
+	homePath, _ = os.MkdirTemp("", "")
 
 	os.Exit(m.Run())
 }
 
 func testFile(t *testing.T, contents string) (path string, remove func()) {
-	testFile, err := ioutil.TempFile("", "test.")
+	testFile, err := os.CreateTemp("", "test.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +40,6 @@ func testFile(t *testing.T, contents string) (path string, remove func()) {
 }
 
 func TestParse(t *testing.T) {
-	t.Parallel()
-
 	testFilePath, remove := testFile(t, "")
 	defer remove()
 
@@ -370,7 +372,7 @@ func TestParse(t *testing.T) {
 			}`,
 			&Config{
 				Exec: &ExecConfig{
-					Command: String("command"),
+					Command: []string{"command"},
 				},
 			},
 			false,
@@ -500,6 +502,18 @@ func TestParse(t *testing.T) {
 			false,
 		},
 		{
+			"exec_reload_signal_null",
+			`exec {
+				reload_signal = "SIGNULL"
+			 }`,
+			&Config{
+				Exec: &ExecConfig{
+					ReloadSignal: Signal(signals.SIGNULL),
+				},
+			},
+			false,
+		},
+		{
 			"exec_splay",
 			`exec {
 				splay = "30s"
@@ -540,6 +554,74 @@ func TestParse(t *testing.T) {
 			false,
 		},
 		{
+			"log_file",
+			`log_file {}`,
+			&Config{
+				FileLog: &LogFileConfig{},
+			},
+			false,
+		},
+		{
+			"log_file_path",
+			`log_file {
+				path = "something.log"
+			}`,
+			&Config{
+				FileLog: &LogFileConfig{
+					LogFilePath: String("something.log"),
+				},
+			},
+			false,
+		},
+		{
+			"log_file_path_no_filename",
+			`log_file {
+				path = "./logs"
+			}`,
+			&Config{
+				FileLog: &LogFileConfig{
+					LogFilePath: String("./logs"),
+				},
+			},
+			false,
+		},
+		{
+			"log_file_log_rotate_bytes",
+			`log_file {
+				log_rotate_bytes = 102400
+			}`,
+			&Config{
+				FileLog: &LogFileConfig{
+					LogRotateBytes: Int(102400),
+				},
+			},
+			false,
+		},
+		{
+			"log_file_log_rotate_duration",
+			`log_file {
+				log_rotate_duration = "24h"
+			}`,
+			&Config{
+				FileLog: &LogFileConfig{
+					LogRotateDuration: TimeDuration(24 * time.Hour),
+				},
+			},
+			false,
+		},
+		{
+			"log_file_log_rotate_max_files",
+			`log_file {
+				log_rotate_max_files = 10
+			}`,
+			&Config{
+				FileLog: &LogFileConfig{
+					LogRotateMaxFiles: Int(10),
+				},
+			},
+			false,
+		},
+		{
 			"max_stale",
 			`max_stale = "10s"`,
 			&Config{
@@ -568,6 +650,58 @@ func TestParse(t *testing.T) {
 			`reload_signal = "SIGUSR1"`,
 			&Config{
 				ReloadSignal: Signal(syscall.SIGUSR1),
+			},
+			false,
+		},
+		{
+			"reload_signal_default",
+			``,
+			&Config{
+				ReloadSignal: nil,
+			},
+			false,
+		},
+		{
+			"reload_signal_null",
+			`reload_signal = "SIGNULL"`,
+			&Config{
+				ReloadSignal: &signals.SIGNULL,
+			},
+			false,
+		},
+		{
+			"reload_signal_blank",
+			`reload_signal = ""`,
+			&Config{
+				ReloadSignal: &signals.SIGNULL,
+			},
+			false,
+		},
+		{
+			"reload_signal_blank_exec",
+			`reload_signal = ""
+			exec {
+				reload_signal = ""
+			 }`,
+			&Config{
+				ReloadSignal: &signals.SIGNULL,
+				Exec: &ExecConfig{
+					ReloadSignal: &signals.SIGNULL,
+				},
+			},
+			false,
+		},
+		{
+			"reload_signal_exec_override",
+			`reload_signal = ""
+			exec {
+				reload_signal = "SIGUSR1"
+			 }`,
+			&Config{
+				ReloadSignal: &signals.SIGNULL,
+				Exec: &ExecConfig{
+					ReloadSignal: Signal(syscall.SIGUSR1),
+				},
 			},
 			false,
 		},
@@ -659,7 +793,7 @@ func TestParse(t *testing.T) {
 			&Config{
 				Templates: &TemplateConfigs{
 					&TemplateConfig{
-						Command: String("command"),
+						Command: []string{"command"},
 					},
 				},
 			},
@@ -746,7 +880,7 @@ func TestParse(t *testing.T) {
 				Templates: &TemplateConfigs{
 					&TemplateConfig{
 						Exec: &ExecConfig{
-							Command: String("command"),
+							Command: []string{"command"},
 						},
 					},
 				},
@@ -1020,7 +1154,79 @@ func TestParse(t *testing.T) {
 			&Config{
 				Templates: &TemplateConfigs{
 					&TemplateConfig{
-						Perms: FileMode(0600),
+						Perms: FileMode(0o600),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"template_uid",
+			`template {
+				user = "1000"
+			}`,
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						User: String("1000"),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"template_gid",
+			`template {
+				group = "1000"
+			}`,
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Group: String("1000"),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"template_uid_backward_compat",
+			`template {
+				uid = 1000
+			}`,
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Uid: Int(1000),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"template_gid_backward_compat",
+			`template {
+				gid = 1000
+			}`,
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Gid: Int(1000),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"template_uid_gid_default",
+			`template {
+			}`,
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						User:  nil,
+						Group: nil,
+						Uid:   nil,
+						Gid:   nil,
 					},
 				},
 			},
@@ -1138,6 +1344,18 @@ func TestParse(t *testing.T) {
 			false,
 		},
 		{
+			"vault_user_agent",
+			`vault {
+				client_user_agent = "my-user-agent"
+			}`,
+			&Config{
+				Vault: &VaultConfig{
+					ClientUserAgent: String("my-user-agent"),
+				},
+			},
+			false,
+		},
+		{
 			"vault_token",
 			`vault {
 				token = "token"
@@ -1220,6 +1438,22 @@ func TestParse(t *testing.T) {
 				Vault: &VaultConfig{
 					Transport: &TransportConfig{
 						MaxIdleConnsPerHost: Int(100),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"vault_transport_max_conns_per_host",
+			`vault {
+				transport {
+					max_conns_per_host = 25
+				}
+			}`,
+			&Config{
+				Vault: &VaultConfig{
+					Transport: &TransportConfig{
+						MaxConnsPerHost: Int(25),
 					},
 				},
 			},
@@ -1454,6 +1688,18 @@ func TestParse(t *testing.T) {
 			false,
 		},
 		{
+			"vault_default_lease_duration",
+			`vault {
+				default_lease_duration = "60s"
+			}`,
+			&Config{
+				Vault: &VaultConfig{
+					DefaultLeaseDuration: TimeDuration(60 * time.Second),
+				},
+			},
+			false,
+		},
+		{
 			"wait",
 			`wait {
 				min = "10s"
@@ -1494,7 +1740,7 @@ func TestParse(t *testing.T) {
 			&Config{
 				Templates: &TemplateConfigs{
 					&TemplateConfig{
-						Perms: FileMode(0600),
+						Perms: FileMode(0o600),
 					},
 				},
 			},
@@ -1512,10 +1758,10 @@ func TestParse(t *testing.T) {
 			&Config{
 				Templates: &TemplateConfigs{
 					&TemplateConfig{
-						Perms: FileMode(0600),
+						Perms: FileMode(0o600),
 					},
 					&TemplateConfig{
-						Perms: FileMode(0600),
+						Perms: FileMode(0o600),
 					},
 				},
 			},
@@ -1543,6 +1789,74 @@ func TestParse(t *testing.T) {
 			nil,
 			true,
 		},
+		{
+			"nomad",
+			`nomad {}`,
+			&Config{
+				Nomad: &NomadConfig{},
+			},
+			false,
+		},
+		{
+			"nomad_address",
+			`nomad {
+              address = "http://10.10.10.2:4646"
+            }`,
+			&Config{
+				Nomad: &NomadConfig{
+					Address: String("http://10.10.10.2:4646"),
+				},
+			},
+			false,
+		},
+		{
+			"nomad_namespace",
+			`nomad {
+              namespace = "platform"
+            }`,
+			&Config{
+				Nomad: &NomadConfig{
+					Namespace: String("platform"),
+				},
+			},
+			false,
+		},
+		{
+			"nomad_token",
+			`nomad {
+              token = "sssssshhhhhh"
+            }`,
+			&Config{
+				Nomad: &NomadConfig{
+					Token: String("sssssshhhhhh"),
+				},
+			},
+			false,
+		},
+		{
+			"nomad_auth_username",
+			`nomad {
+              auth_username = "admin"
+            }`,
+			&Config{
+				Nomad: &NomadConfig{
+					AuthUsername: String("admin"),
+				},
+			},
+			false,
+		},
+		{
+			"nomad_auth_password",
+			`nomad {
+              auth_password = "admin"
+            }`,
+			&Config{
+				Nomad: &NomadConfig{
+					AuthPassword: String("admin"),
+				},
+			},
+			false,
+		},
 	}
 
 	for i, tc := range cases {
@@ -1559,8 +1873,6 @@ func TestParse(t *testing.T) {
 }
 
 func TestFinalize(t *testing.T) {
-	t.Parallel()
-
 	testFileContents := "testing123"
 	testFilePath, remove := testFile(t, testFileContents)
 	defer remove()
@@ -1592,6 +1904,34 @@ func TestFinalize(t *testing.T) {
 					Min:     TimeDuration(10 * time.Second),
 					Max:     TimeDuration(20 * time.Second),
 				},
+			},
+		},
+		{
+			"reload_defaults",
+			func(act, exp *Config) (bool, error) {
+				sv := SignalVal
+				switch {
+				case act == nil || exp == nil:
+					return false, fmt.Errorf("bad test input")
+				case sv(act.ReloadSignal) != sv(exp.ReloadSignal):
+					return false, fmt.Errorf("signals don't match: %v!=%v",
+						sv(act.ReloadSignal), sv(exp.ReloadSignal))
+				case act.Exec == nil || exp.Exec == nil:
+					return false, fmt.Errorf("Exec config should not be empty")
+				case sv(act.Exec.ReloadSignal) != sv(exp.Exec.ReloadSignal):
+					return false, fmt.Errorf("exec signals don't match: %v!=%v",
+						sv(act.Exec.ReloadSignal), sv(exp.Exec.ReloadSignal))
+				default:
+					return true, nil
+				}
+			},
+			&Config{
+				ReloadSignal: nil,
+				Exec:         &ExecConfig{ReloadSignal: nil},
+			},
+			&Config{
+				ReloadSignal: Signal(DefaultReloadSignal),
+				Exec:         &ExecConfig{ReloadSignal: nil},
 			},
 		},
 		{
@@ -1644,6 +1984,68 @@ func TestFinalize(t *testing.T) {
 				},
 			},
 		},
+		{
+			"uid_backward_compat",
+			func(act, exp *Config) (bool, error) {
+				for i, tA := range *act.Templates {
+					for j, tE := range *exp.Templates {
+						if i != j {
+							continue
+						}
+						userInt, _ := strconv.Atoi(*tE.User)
+						if userInt != *tA.Uid {
+							return false, fmt.Errorf("\nexp: %#v\nact: %#v", *tE.User, *tA.User)
+						}
+					}
+				}
+				return true, nil
+			},
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Uid: Int(1000),
+					},
+				},
+			},
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						User: String("1000"),
+					},
+				},
+			},
+		},
+		{
+			"gid_backward_compat",
+			func(act, exp *Config) (bool, error) {
+				for i, tA := range *act.Templates {
+					for j, tE := range *exp.Templates {
+						if i != j {
+							continue
+						}
+						groupInt, _ := strconv.Atoi(*tE.Group)
+						if groupInt != *tA.Gid {
+							return false, fmt.Errorf("\nexp: %#v\nact: %#v", *tE.Group, *tA.Group)
+						}
+					}
+				}
+				return true, nil
+			},
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Gid: Int(1000),
+					},
+				},
+			},
+			&Config{
+				Templates: &TemplateConfigs{
+					&TemplateConfig{
+						Group: String("1000"),
+					},
+				},
+			},
+		},
 	}
 
 	for i, tc := range cases {
@@ -1656,7 +2058,7 @@ func TestFinalize(t *testing.T) {
 				}
 			default:
 				if eq, err := tc.isEqual(tc.test, tc.expt); !eq {
-					t.Errorf(err.Error())
+					t.Errorf("%s", err.Error())
 				}
 			}
 		})
@@ -1664,8 +2066,6 @@ func TestFinalize(t *testing.T) {
 }
 
 func TestConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *Config
@@ -1736,17 +2136,17 @@ func TestConfig_Merge(t *testing.T) {
 			"exec",
 			&Config{
 				Exec: &ExecConfig{
-					Command: String("command"),
+					Command: []string{"command"},
 				},
 			},
 			&Config{
 				Exec: &ExecConfig{
-					Command: String("command-diff"),
+					Command: []string{"command-diff"},
 				},
 			},
 			&Config{
 				Exec: &ExecConfig{
-					Command: String("command-diff"),
+					Command: []string{"command-diff"},
 				},
 			},
 		},
@@ -1772,6 +2172,24 @@ func TestConfig_Merge(t *testing.T) {
 			},
 			&Config{
 				LogLevel: String("log_level-diff"),
+			},
+		},
+		{
+			"file_log",
+			&Config{
+				FileLog: &LogFileConfig{
+					LogFilePath: String("something.log"),
+				},
+			},
+			&Config{
+				FileLog: &LogFileConfig{
+					LogFilePath: String("somethingelse.log"),
+				},
+			},
+			&Config{
+				FileLog: &LogFileConfig{
+					LogFilePath: String("somethingelse.log"),
+				},
 			},
 		},
 		{
@@ -1918,6 +2336,18 @@ func TestConfig_Merge(t *testing.T) {
 				},
 			},
 		},
+		{
+			"parse-only",
+			&Config{
+				ParseOnly: false,
+			},
+			&Config{
+				ParseOnly: true,
+			},
+			&Config{
+				ParseOnly: true,
+			},
+		},
 	}
 
 	for i, tc := range cases {
@@ -1931,26 +2361,24 @@ func TestConfig_Merge(t *testing.T) {
 }
 
 func TestFromPath(t *testing.T) {
-	t.Parallel()
-
-	f, err := ioutil.TempFile("", "")
+	f, err := os.CreateTemp("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.Remove(f.Name())
 
-	emptyDir, err := ioutil.TempDir(os.TempDir(), "")
+	emptyDir, err := os.MkdirTemp(os.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(emptyDir)
 
-	configDir, err := ioutil.TempDir(os.TempDir(), "")
+	configDir, err := os.MkdirTemp(os.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(configDir)
-	cf1, err := ioutil.TempFile(configDir, "")
+	cf1, err := os.CreateTemp(configDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1959,10 +2387,10 @@ func TestFromPath(t *testing.T) {
 			address = "1.2.3.4"
 		}
 	`)
-	if err = ioutil.WriteFile(cf1.Name(), d, 0644); err != nil {
+	if err = os.WriteFile(cf1.Name(), d, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cf2, err := ioutil.TempFile(configDir, "")
+	cf2, err := os.CreateTemp(configDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1971,7 +2399,7 @@ func TestFromPath(t *testing.T) {
 			token = "token"
 		}
 	`)
-	if err := ioutil.WriteFile(cf2.Name(), d, 0644); err != nil {
+	if err := os.WriteFile(cf2.Name(), d, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2044,7 +2472,7 @@ func TestDefaultConfig(t *testing.T) {
 			false,
 		},
 		{
-			"CONSUL_TEMPLATE_LOG",
+			"CONSUL_TEMPLATE_LOG_LEVEL",
 			"DEBUG",
 			&Config{
 				LogLevel: String("DEBUG"),
@@ -2137,6 +2565,46 @@ func TestDefaultConfig(t *testing.T) {
 			},
 			false,
 		},
+		{
+			"VAULT_K8S_AUTH_ROLE_NAME",
+			"VAULT_K8S_AUTH_ROLE_NAME",
+			&Config{
+				Vault: &VaultConfig{
+					K8SAuthRoleName: String("VAULT_K8S_AUTH_ROLE_NAME"),
+				},
+			},
+			false,
+		},
+		{
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN",
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN",
+			&Config{
+				Vault: &VaultConfig{
+					K8SServiceAccountToken: String("VAULT_K8S_SERVICE_ACCOUNT_TOKEN"),
+				},
+			},
+			false,
+		},
+		{
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN_PATH",
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN_PATH",
+			&Config{
+				Vault: &VaultConfig{
+					K8SServiceAccountTokenPath: String("VAULT_K8S_SERVICE_ACCOUNT_TOKEN_PATH"),
+				},
+			},
+			false,
+		},
+		{
+			"VAULT_K8S_SERVICE_MOUNT_PATH",
+			"VAULT_K8S_SERVICE_MOUNT_PATH",
+			&Config{
+				Vault: &VaultConfig{
+					K8SServiceMountPath: String("VAULT_K8S_SERVICE_MOUNT_PATH"),
+				},
+			},
+			false,
+		},
 	}
 
 	for i, tc := range cases {
@@ -2144,12 +2612,15 @@ func TestDefaultConfig(t *testing.T) {
 			r := DefaultConfig().Merge(tc.e)
 			r.Finalize()
 
-			if err := os.Setenv(tc.env, tc.val); err != nil {
-				t.Fatal(err)
-			}
-			defer os.Unsetenv(tc.env)
+			t.Setenv(tc.env, tc.val)
 			c := DefaultConfig()
 			c.Finalize()
+
+			// these can't be compared with DeepEqual
+			c.RendererFunc = nil
+			c.ReaderFunc = nil
+			r.RendererFunc = nil
+			r.ReaderFunc = nil
 
 			if !reflect.DeepEqual(r, c) {
 				t.Errorf("Config diff: %s", r.Diff(c))

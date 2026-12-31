@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -13,8 +16,6 @@ func init() {
 }
 
 func TestNewCatalogDatacentersQuery(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		exp  *CatalogDatacentersQuery
@@ -44,8 +45,6 @@ func TestNewCatalogDatacentersQuery(t *testing.T) {
 }
 
 func TestCatalogDatacentersQuery_Fetch(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		exp  []string
@@ -123,15 +122,12 @@ func TestCatalogDatacentersQuery_Fetch(t *testing.T) {
 		dataCh := make(chan interface{}, 1)
 		errCh := make(chan error, 1)
 		go func() {
-			for {
-				data, _, err := d.Fetch(testClients, &QueryOptions{WaitIndex: qm.LastIndex})
-				if err != nil {
-					errCh <- err
-					return
-				}
-				dataCh <- data
+			data, _, err := d.Fetch(testClients, &QueryOptions{WaitIndex: qm.LastIndex})
+			if err != nil {
+				errCh <- err
 				return
 			}
+			dataCh <- data
 		}()
 
 		select {
@@ -143,8 +139,6 @@ func TestCatalogDatacentersQuery_Fetch(t *testing.T) {
 }
 
 func TestCatalogDatacentersQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		exp  string

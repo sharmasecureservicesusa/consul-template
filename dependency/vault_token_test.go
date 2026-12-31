@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -9,8 +12,6 @@ import (
 )
 
 func TestNewVaultTokenQuery(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		exp  *VaultTokenQuery
@@ -55,8 +56,6 @@ func TestNewVaultTokenQuery(t *testing.T) {
 }
 
 func TestVaultTokenQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		exp  string

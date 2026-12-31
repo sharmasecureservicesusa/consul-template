@@ -1,8 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"testing"
 	"time"
@@ -15,8 +17,6 @@ func init() {
 }
 
 func TestNewFileQuery(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string
@@ -56,9 +56,7 @@ func TestNewFileQuery(t *testing.T) {
 }
 
 func TestFileQuery_Fetch(t *testing.T) {
-	t.Parallel()
-
-	f, err := ioutil.TempFile("", "")
+	f, err := os.CreateTemp("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +102,7 @@ func TestFileQuery_Fetch(t *testing.T) {
 	}
 
 	t.Run("stops", func(t *testing.T) {
-		f, err := ioutil.TempFile("", "")
+		f, err := os.CreateTemp("", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,12 +136,22 @@ func TestFileQuery_Fetch(t *testing.T) {
 		}
 	})
 
+	syncWriteFile := func(name string, data []byte, perm os.FileMode) error {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|os.O_SYNC, perm)
+		if err == nil {
+			_, err = f.Write(data)
+			if err1 := f.Close(); err1 != nil && err == nil {
+				err = err1
+			}
+		}
+		return err
+	}
 	t.Run("fires_changes", func(t *testing.T) {
-		f, err := ioutil.TempFile("", "")
+		f, err := os.CreateTemp("", "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ioutil.WriteFile(f.Name(), []byte("hello"), 0644); err != nil {
+		if err := syncWriteFile(f.Name(), []byte("hello"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		defer os.Remove(f.Name())
@@ -173,7 +181,7 @@ func TestFileQuery_Fetch(t *testing.T) {
 		case <-dataCh:
 		}
 
-		if err := ioutil.WriteFile(f.Name(), []byte("goodbye"), 0644); err != nil {
+		if err := syncWriteFile(f.Name(), []byte("goodbye"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 
@@ -181,14 +189,14 @@ func TestFileQuery_Fetch(t *testing.T) {
 		case err := <-errCh:
 			t.Fatal(err)
 		case data := <-dataCh:
-			assert.Equal(t, data, "goodbye")
+			assert.Equal(t, "goodbye", data)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for file change")
 		}
 	})
 }
 
 func TestFileQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string

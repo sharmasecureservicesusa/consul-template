@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -7,8 +10,6 @@ import (
 )
 
 func TestSyslogConfig_Copy(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *SyslogConfig
@@ -26,7 +27,7 @@ func TestSyslogConfig_Copy(t *testing.T) {
 			&SyslogConfig{
 				Enabled:  Bool(true),
 				Facility: String("facility"),
-				Name:	  String("name"),
+				Name:     String("name"),
 			},
 		},
 	}
@@ -42,8 +43,6 @@ func TestSyslogConfig_Copy(t *testing.T) {
 }
 
 func TestSyslogConfig_Merge(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		a    *SyslogConfig
@@ -159,8 +158,6 @@ func TestSyslogConfig_Merge(t *testing.T) {
 }
 
 func TestSyslogConfig_Finalize(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    *SyslogConfig
@@ -172,7 +169,7 @@ func TestSyslogConfig_Finalize(t *testing.T) {
 			&SyslogConfig{
 				Enabled:  Bool(false),
 				Facility: String(DefaultSyslogFacility),
-				Name:	  String(DefaultSyslogName),
+				Name:     String(DefaultSyslogName),
 			},
 		},
 		{
@@ -183,7 +180,7 @@ func TestSyslogConfig_Finalize(t *testing.T) {
 			&SyslogConfig{
 				Enabled:  Bool(true),
 				Facility: String("facility"),
-				Name:	  String(DefaultSyslogName),
+				Name:     String(DefaultSyslogName),
 			},
 		},
 		{

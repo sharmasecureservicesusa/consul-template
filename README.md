@@ -1,12 +1,15 @@
+
+---
 # Consul Template
 
-[![CircleCI](https://circleci.com/gh/hashicorp/consul-template.svg?style=svg)](https://circleci.com/gh/hashicorp/consul-template)
+[![build](https://github.com/hashicorp/consul-template/actions/workflows/build.yml/badge.svg)](https://github.com/hashicorp/consul-template/actions/workflows/build.yml)
+[![ci](https://github.com/hashicorp/consul-template/actions/workflows/ci.yml/badge.svg)](https://github.com/hashicorp/consul-template/actions/workflows/ci.yml)
 [![Go Documentation](http://img.shields.io/badge/go-documentation-%2300acd7)](https://godoc.org/github.com/hashicorp/consul-template)
 
 This project provides a convenient way to populate values from [Consul][consul]
 into the file system using the `consul-template` daemon.
 
-The daemon `consul-template` queries a [Consul][consul] or [Vault][vault]
+The daemon `consul-template` queries a [Consul][consul], [Vault][vault], or [Nomad][nomad]
 cluster and updates any number of specified templates on the file system. As an
 added bonus, it can optionally run arbitrary commands when the update process
 completes. Please see the [examples folder][examples] for some scenarios where
@@ -14,7 +17,7 @@ this functionality might prove useful.
 
 ---
 
-**The documentation in this README corresponds to the master branch of Consul Template. It may contain unreleased features or different APIs than the most recently released version.**
+**The documentation in this README corresponds to the main branch of Consul Template. It may contain unreleased features or different APIs than the most recently released version.**
 
 **Please see the [Git tag](https://github.com/hashicorp/consul-template/releases) that corresponds to your version of Consul Template for the proper documentation.**
 
@@ -31,12 +34,13 @@ this functionality might prove useful.
 - [Configuration File](docs/configuration.md#configuration-file)
 - [Reload Configuration and Templates](#reload-configuration-and-templates)
 - [Templating Language](docs/templating-language.md)
-- [API Functions](docs/templating-language.md#api-functions)
-- [Scratch](docs/templating-language.md#scratch)
-- [Helper Functions](docs/templating-language.md#helper-functions)
-- [Math Functions](docs/templating-language.md#math-functions)
+  - [API Functions](docs/templating-language.md#api-functions)
+  - [Scratch](docs/templating-language.md#scratch)
+  - [Helper Functions](docs/templating-language.md#helper-functions)
+  - [Math Functions](docs/templating-language.md#math-functions)
 - [Observability](docs/observability.md)
 - [Logging](docs/observability.md#logging)
+  - [Logging to file](docs/observability.md#logging-to-file)
 - [Modes](docs/modes.md)
 - [Once Mode](docs/modes.md#once-mode)
 - [De-Duplication Mode](docs/modes.md#de-duplication-mode)
@@ -44,13 +48,12 @@ this functionality might prove useful.
 - [Plugins](docs/plugins.md)
 - [Caveats](#caveats)
 - [Docker Image Use](#docker-image-use)
-- [Dots in Service Names](#dots-in-service-names)  
+- [Dots in Service Names](#dots-in-service-names)
 - [Termination on Error](#termination-on-error)
 - [Commands](#commands)
   - [Environment](#environment)
   - [Multiple Commands](#multiple-commands)
 - [Multi-phase Execution](#multi-phase-execution)
-- [Running and Process Lifecycle](#running-and-process-lifecycle)
 - [Debugging](#debugging)
 - [FAQ](#faq)
 - [Contributing](#contributing)
@@ -62,7 +65,7 @@ If you have questions about how consul-template works, its capabilities or
 anything other than a bug or feature request (use github's issue tracker for
 those), please see our community support resources.
 
-Community portal: https://discuss.hashicorp.com/c/consul
+Community portal: https://discuss.hashicorp.com/tags/c/consul/29/consul-template
 
 Other resources: https://www.consul.io/community.html
 
@@ -129,6 +132,7 @@ Template.
 * [Consul Catalog](https://learn.hashicorp.com/consul/developer-configuration/consul-template#use-case-discover-all-services)
 * [Vault Agent Templates](https://learn.hashicorp.com/vault/identity-access-management/agent-templates)
 * [Vault Secrets](https://www.vaultproject.io/docs/agent/template#example-template)
+* [Nomad Native Service Discovery](https://learn.hashicorp.com/tutorials/nomad/schedule-edge-services)
 
 ## Configuration
 
@@ -223,9 +227,13 @@ The current processes environment is used when executing commands with the follo
 
 - `CONSUL_HTTP_ADDR`
 - `CONSUL_HTTP_TOKEN`
+- `CONSUL_HTTP_TOKEN_FILE`
 - `CONSUL_HTTP_AUTH`
 - `CONSUL_HTTP_SSL`
 - `CONSUL_HTTP_SSL_VERIFY`
+- `NOMAD_ADDR`
+- `NOMAD_NAMESPACE`
+- `NOMAD_TOKEN`
 
 These environment variables are exported with their current values when the
 command executes. Other Consul tooling reads these environment variables,
@@ -235,25 +243,82 @@ users the ability to further customize their command script.
 
 #### Multiple Commands
 
-The command configured for running on template rendering must be a single
-command. That is you cannot join multiple commands with `&&`, `;`, `|`, etc.
-This is a restriction of how they are executed. **However** you are able to do
-this by combining the multiple commands in an explicit shell command using `sh
--c`. This is probably best explained by example.
+The command configured for running on template rendering must take one of two
+forms.
 
-Say you have a couple scripts you need to run when a template is rendered,
-`/opt/foo` and `/opt/bar`, and you only want `/opt/bar` to run if `/opt/foo` is
-successful. You can do that with the command...
+The first is as a list of the command and arguments split at spaces. The
+command can use an absolute path or be found on the execution environment's
+PATH and must be the first item in the list. This form allows for single or
+multi-word commands that can be executed directly with a system call. For
+example...
 
-`command = "sh -c '/opt/foo && /opt/bar'"`
+`command = ["echo", "hello"]`
+`command = ["/opt/foo-package/bin/run-foo"]`
+`command = ["foo"]`
 
-As this is a full shell command you can even use conditionals. So accomplishes the same thing.
+Note that if you give a single command without the list denoting square
+brackets (`[]`) it is converted into a list with a single argument.
 
-`command = "sh -c 'if /opt/foo; then /opt/bar ; fi'"`
+This:
+`command = "foo"`
+is equivalent to:
+`command = ["foo"]`
+
+The second form is as a single quoted command using system shell features. This
+form **requires** a shell named `sh` be on the executable search path (eg. PATH
+on \*nix). This is the standard on all \*nix systems and should work out of the
+box on those systems. This won't work on, for example, Docker images with only
+the executable and without a minimal system like Alpine. Using this form you
+can join multiple commands with logical operators, `&&` and `||`, use pipelines
+with `|`, conditionals, etc. Note that the shell `sh` is normally `/bin/sh` on
+\*nix systems and is either a POSIX shell or a shell run in POSIX compatible
+mode, so it is best to stick to POSIX shell syntax in this command. For
+example..
+
+`command = "/opt/foo && /opt/bar"`
+
+`command = "if /opt/foo ; then /opt/bar ; fi"`
 
 Using this method you can run as many shell commands as you need with whatever
 logic you need. Though it is suggested that if it gets too long you might want
 to wrap it in a shell script, deploy and run that.
+
+#### Shell Commands and Exec Mode
+
+Using the system shell based command has one additional caveat when used for
+the Exec mode process (the managed, executed process to which it will propagate
+signals). That is to get signals to work correctly means not only does anything
+the shell runs need to handle signals, but the shell itself needs to handle
+them. This needs to be managed by you as shells will exit upon receiving most
+signals.
+
+A common example of this would be wanting the SIGHUP signal to trigger a reload
+of the underlying process and to be ignored by the shell process. To get this
+you have 2 options, you can use `trap` to ignore the signal or you can use
+`exec` to replace the shell with another process.
+
+To use `trap` to ignore the signal, you call `trap` to catch the signal in the
+shell with no action. For example if you had an underlying nginx process you
+wanted to run with a shell command and have the shell ignore it you'd do..
+
+`command = "trap '' HUP; /usr/sbin/nginx -c /etc/nginx/nginx.conf"`
+
+The `trap '' HUP;` bit is enough to get the shell to ignore the HUP signal. If
+you left off the `trap` command nginx would reload but the shell command would
+exit but leave the nginx still running, not unmanaged.
+
+Alternatively using `exec` will replace the shell's process with a sub-process,
+keeping the same PID and process grouping (allowing the sub-process to be
+managed). This is simpler, but a bit less flexible than `trap`, and looks
+like..
+
+`command = "exec /usr/sbin/nginx -c /etc/nginx/nginx.conf"`
+
+Where the nginx process would replace the enclosing shell process to be managed
+by consul-template, receiving the Signals directly. Basically `exec` eliminates
+the shell from the equation.
+
+See your shell's documentation on `trap` and/or `exec` for more details on this.
 
 ### Multi-phase Execution
 
@@ -303,13 +368,64 @@ so:
 This will still add the dependency to the list of watches, but will not
 evaluate the inner-if, avoiding the out-of-index error.
 
+## Debugging
+
+Consul Template can print verbose debugging output. To set the log level for
+Consul Template, use the `-log-level` flag:
+
+```shell
+$ consul-template -log-level info ...
+```
+
+```text
+<timestamp> [INFO] (cli) received redis from Watcher
+<timestamp> [INFO] (cli) invoking Runner
+# ...
+```
+
+You can also specify the level as debug:
+
+```shell
+$ consul-template -log-level debug ...
+```
+
+```text
+<timestamp> [DEBUG] (cli) creating Runner
+<timestamp> [DEBUG] (cli) creating Consul API client
+<timestamp> [DEBUG] (cli) creating Watcher
+<timestamp> [DEBUG] (cli) looping for data
+<timestamp> [DEBUG] (watcher) starting watch
+<timestamp> [DEBUG] (watcher) all pollers have started, waiting for finish
+<timestamp> [DEBUG] (redis) starting poll
+<timestamp> [DEBUG] (service redis) querying Consul with &{...}
+<timestamp> [DEBUG] (service redis) Consul returned 2 services
+<timestamp> [DEBUG] (redis) writing data to channel
+<timestamp> [DEBUG] (redis) starting poll
+<timestamp> [INFO] (cli) received redis from Watcher
+<timestamp> [INFO] (cli) invoking Runner
+<timestamp> [DEBUG] (service redis) querying Consul with &{...}
+# ...
+```
+
 ## FAQ
 
 **Q: How is this different than confd?**<br>
-A: The answer is simple: Service Discovery as a first class citizen. You are also encouraged to read [this Pull Request](https://github.com/kelseyhightower/confd/pull/102) on the project for more background information. We think confd is a great project, but Consul Template fills a missing gap. Additionally, Consul Template has first class integration with [Vault](https://vaultproject.io), making it easy to incorporate secret material like database credentials or API tokens into configuration files.
+A: The answer is simple: Service Discovery as a first class citizen. You are also encouraged to read [this Pull Request](https://github.com/kelseyhightower/confd/pull/102) on the project for more background information. We think confd is a great project, but Consul Template fills a missing gap. Additionally, Consul Template has first class integration with [Vault][vault], making it easy to incorporate secret material like database credentials or API tokens into configuration files.
 
 **Q: How is this different than Puppet/Chef/Ansible/Salt?**<br>
-A: Configuration management tools are designed to be used in unison with Consul Template. Instead of rendering a stale configuration file, use your configuration management software to render a dynamic template that will be populated by [Consul][].
+A: Configuration management tools are designed to be used in unison with Consul Template. Instead of rendering a stale configuration file, use your configuration management software to render a dynamic template that will be populated by [Consul][consul].
+
+
+**Q: How does compatibility with Consul look like?**<br>
+A: The following table shows the compatibility of Consul Template with Consul versions:
+|               | Consul v1.16  | Consul v1.17  | Consul v1.18  | Consul v1.16+ent  | Consul v1.17+ent  |
+| ------------- | ------------- | ------------- | ------------- | ----------------- | ----------------- |
+| CT v0.37      | ✅            | ✅            | ✅            | ✅                | ✅                |
+| CT v0.36      | ✅            | ✅            | ✅            | N/A               | N/A               |
+| CT v0.35      | ✅            | ✅            | ✅            | N/A               | N/A               |
+| CT v0.34      | ✅            | ✅            | ✅            | N/A               | N/A               |
+
+N/A = ENT tests were not supported before this version
 
 
 ## Contributing
@@ -331,14 +447,7 @@ $ make dev
 This will compile the `consul-template` binary into `bin/consul-template` as
 well as your `$GOPATH` and run the test suite.
 
-If you want to compile a specific binary, set `XC_OS` and `XC_ARCH` or run the
-following to generate all binaries:
-
-```shell
-$ make build
-```
-
-If you want to run the tests, first install [consul](https://www.consul.io/docs/install/index.html) and [vault](https://www.vaultproject.io/docs/install/) locally, then:
+If you want to run the tests, first install [consul](https://www.consul.io/docs/install/index.html), [nomad](https://learn.hashicorp.com/tutorials/nomad/get-started-install) and [vault](https://www.vaultproject.io/docs/install/) locally, then:
 
 ```shell
 $ make test
@@ -352,8 +461,8 @@ go test ./... -run SomeTestFunction_name
 
 [consul]: https://www.consul.io "Consul by HashiCorp"
 [connect]: https://www.consul.io/docs/connect/ "Connect"
-[examples]: (https://github.com/hashicorp/consul-template/tree/master/examples) "Consul Template Examples"
+[examples]: (https://github.com/hashicorp/consul-template/tree/main/examples) "Consul Template Examples"
 [releases]: https://releases.hashicorp.com/consul-template "Consul Template Releases"
-[text-template]: https://golang.org/pkg/text/template/ "Go's text/template package"
 [vault]: https://www.vaultproject.io "Vault by HashiCorp"
 [go]: https://golang.org "Go programming language"
+[nomad]: https://www.nomadproject.io "Nomad By HashiCorp"

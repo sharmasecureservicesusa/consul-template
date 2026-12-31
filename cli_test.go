@@ -1,8 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package main
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"reflect"
 	"strings"
@@ -11,14 +13,13 @@ import (
 	"time"
 
 	"github.com/hashicorp/consul-template/config"
+	"github.com/hashicorp/consul-template/signals"
 	"github.com/hashicorp/consul-template/test"
 	gatedio "github.com/hashicorp/go-gatedio"
 )
 
 func TestCLI_ParseFlags(t *testing.T) {
-	t.Parallel()
-
-	f, err := ioutil.TempFile("", "")
+	f, err := os.CreateTemp("", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +221,16 @@ func TestCLI_ParseFlags(t *testing.T) {
 			false,
 		},
 		{
+			"consul-token-file",
+			[]string{"-consul-token-file", "/a/very/secret/path"},
+			&config.Config{
+				Consul: &config.ConsulConfig{
+					TokenFile: config.String("/a/very/secret/path"),
+				},
+			},
+			false,
+		},
+		{
 			"consul-transport-dial-keep-alive",
 			[]string{"-consul-transport-dial-keep-alive", "30s"},
 			&config.Config{
@@ -295,7 +306,7 @@ func TestCLI_ParseFlags(t *testing.T) {
 			&config.Config{
 				Exec: &config.ExecConfig{
 					Enabled: config.Bool(true),
-					Command: config.String("command"),
+					Command: []string{"command"},
 				},
 			},
 			false,
@@ -341,6 +352,108 @@ func TestCLI_ParseFlags(t *testing.T) {
 			false,
 		},
 		{
+			"exec-env-pristine",
+			[]string{"-exec-env-pristine"},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Pristine: config.Bool(true),
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-custom",
+			[]string{"-exec-env-custom", "SOME_ENV_VARIABLE=VALUE"},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Custom: []string{"SOME_ENV_VARIABLE=VALUE"},
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-custom-multiple",
+			[]string{
+				"-exec-env-custom", "SOME_ENV_VARIABLE=VALUE",
+				"-exec-env-custom", "ANOTHER_ENV_VARIABLE=VALUE",
+			},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Custom: []string{
+							"SOME_ENV_VARIABLE=VALUE",
+							"ANOTHER_ENV_VARIABLE=VALUE",
+						},
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-allowlist",
+			[]string{"-exec-env-allowlist", "SOME_*"},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Allowlist: []string{"SOME_*"},
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-allowlist-multiple",
+			[]string{
+				"-exec-env-allowlist", "SOME_*",
+				"-exec-env-allowlist", "ANOTHER_*",
+			},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Allowlist: []string{
+							"SOME_*",
+							"ANOTHER_*",
+						},
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-denylist",
+			[]string{"-exec-env-denylist", "VAULT_*"},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Denylist: []string{"VAULT_*"},
+					},
+				},
+			},
+			false,
+		},
+		{
+			"exec-env-denylist-multiple",
+			[]string{
+				"-exec-env-denylist", "VAULT_*",
+				"-exec-env-denylist", "CONSUL_*",
+			},
+			&config.Config{
+				Exec: &config.ExecConfig{
+					Env: &config.EnvConfig{
+						Denylist: []string{
+							"VAULT_*",
+							"CONSUL_*",
+						},
+					},
+				},
+			},
+			false,
+		},
+		{
 			"kill-signal",
 			[]string{"-kill-signal", "SIGUSR1"},
 			&config.Config{
@@ -353,6 +466,46 @@ func TestCLI_ParseFlags(t *testing.T) {
 			[]string{"-log-level", "DEBUG"},
 			&config.Config{
 				LogLevel: config.String("DEBUG"),
+			},
+			false,
+		},
+		{
+			"log-file",
+			[]string{"-log-file", "something.log"},
+			&config.Config{
+				FileLog: &config.LogFileConfig{
+					LogFilePath: config.String("something.log"),
+				},
+			},
+			false,
+		},
+		{
+			"log-rotate-bytes",
+			[]string{"-log-rotate-bytes", "102400"},
+			&config.Config{
+				FileLog: &config.LogFileConfig{
+					LogRotateBytes: config.Int(102400),
+				},
+			},
+			false,
+		},
+		{
+			"log-rotate-duration",
+			[]string{"-log-rotate-duration", "24h"},
+			&config.Config{
+				FileLog: &config.LogFileConfig{
+					LogRotateDuration: config.TimeDuration(24 * time.Hour),
+				},
+			},
+			false,
+		},
+		{
+			"log-rotate-max-files",
+			[]string{"-log-rotate-max-files", "10"},
+			&config.Config{
+				FileLog: &config.LogFileConfig{
+					LogRotateMaxFiles: config.Int(10),
+				},
 			},
 			false,
 		},
@@ -377,6 +530,14 @@ func TestCLI_ParseFlags(t *testing.T) {
 			[]string{"-reload-signal", "SIGUSR1"},
 			&config.Config{
 				ReloadSignal: config.Signal(syscall.SIGUSR1),
+			},
+			false,
+		},
+		{
+			"reload-signal-signil",
+			[]string{"-reload-signal", "SIGNULL"},
+			&config.Config{
+				ReloadSignal: config.Signal(signals.SIGNULL),
 			},
 			false,
 		},
@@ -645,6 +806,18 @@ func TestCLI_ParseFlags(t *testing.T) {
 			false,
 		},
 		{
+			"vault-transport-max-conns-per-host",
+			[]string{"-vault-transport-max-conns-per-host", "25"},
+			&config.Config{
+				Vault: &config.VaultConfig{
+					Transport: &config.TransportConfig{
+						MaxConnsPerHost: config.Int(25),
+					},
+				},
+			},
+			false,
+		},
+		{
 			"vault-transport-tls-handshake-timeout",
 			[]string{"-vault-transport-tls-handshake-timeout", "30s"},
 			&config.Config{
@@ -662,6 +835,16 @@ func TestCLI_ParseFlags(t *testing.T) {
 			&config.Config{
 				Vault: &config.VaultConfig{
 					UnwrapToken: config.Bool(true),
+				},
+			},
+			false,
+		},
+		{
+			"vault-default-lease-duration",
+			[]string{"-vault-default-lease-duration", "60s"},
+			&config.Config{
+				Vault: &config.VaultConfig{
+					DefaultLeaseDuration: config.TimeDuration(60 * time.Second),
 				},
 			},
 			false,
@@ -699,6 +882,14 @@ func TestCLI_ParseFlags(t *testing.T) {
 			},
 			false,
 		},
+		{
+			"parse-only",
+			[]string{"-parse-only"},
+			&config.Config{
+				ParseOnly: true,
+			},
+			false,
+		},
 	}
 
 	for i, tc := range cases {
@@ -718,6 +909,16 @@ func TestCLI_ParseFlags(t *testing.T) {
 				e.Finalize()
 			}
 
+			// these can't be compared with DeepEqual
+			if e != nil {
+				e.RendererFunc = nil
+				e.ReaderFunc = nil
+			}
+			if a != nil {
+				a.RendererFunc = nil
+				a.ReaderFunc = nil
+			}
+
 			if !reflect.DeepEqual(e, a) {
 				t.Errorf("Config diff: %soutput: %q", e.Diff(a), out)
 			}
@@ -726,8 +927,6 @@ func TestCLI_ParseFlags(t *testing.T) {
 }
 
 func TestCLI_Run(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		args []string
@@ -777,9 +976,7 @@ func TestCLI_Run(t *testing.T) {
 	}
 
 	t.Run("once", func(t *testing.T) {
-		t.Parallel()
-
-		f, err := ioutil.TempFile("", "")
+		f, err := os.CreateTemp("", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -788,7 +985,7 @@ func TestCLI_Run(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		dest, err := ioutil.TempFile("", "")
+		dest, err := os.CreateTemp("", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -801,7 +998,8 @@ func TestCLI_Run(t *testing.T) {
 
 		ch := make(chan int, 1)
 		go func() {
-			ch <- cli.Run([]string{"consul-template",
+			ch <- cli.Run([]string{
+				"consul-template",
 				"-once",
 				"-wait", "30s", // should not wait
 				"-consul-addr", testConsul.HTTPAddr,
@@ -813,9 +1011,9 @@ func TestCLI_Run(t *testing.T) {
 		select {
 		case status := <-ch:
 			if status != ExitCodeOK {
-				t.Errorf("\nexp: %#v\nact: %#v", status, ExitCodeOK)
+				t.Errorf("\nexp: %#v\nact: %#v", ExitCodeOK, status)
 			}
-			b, err := ioutil.ReadFile(dest.Name())
+			b, err := os.ReadFile(dest.Name())
 			if err != nil {
 				t.Errorf("\nerror reading file: %s\nout: %s", err, out.String())
 			}
@@ -829,9 +1027,7 @@ func TestCLI_Run(t *testing.T) {
 	})
 
 	t.Run("reload", func(t *testing.T) {
-		t.Parallel()
-
-		f, err := ioutil.TempFile("", "")
+		f, err := os.CreateTemp("", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -846,7 +1042,8 @@ func TestCLI_Run(t *testing.T) {
 
 		ch := make(chan int, 1)
 		go func() {
-			ch <- cli.Run([]string{"consul-template",
+			ch <- cli.Run([]string{
+				"consul-template",
 				"-dry",
 				"-consul-addr", testConsul.HTTPAddr,
 				"-template", f.Name(),

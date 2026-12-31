@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package manager
 
 import (
@@ -9,8 +12,6 @@ import (
 )
 
 func TestDedup_StartStop(t *testing.T) {
-	t.Parallel()
-
 	dedup := testDedupManager(t, nil)
 
 	// Start and stop
@@ -23,7 +24,7 @@ func TestDedup_StartStop(t *testing.T) {
 }
 
 func TestDedup_IsLeader(t *testing.T) {
-	t.Parallel()
+	sessionCreateRetry = 100 * time.Millisecond
 
 	// Create a template
 	tmpl, err := template.NewTemplate(&template.NewTemplateInput{
@@ -42,7 +43,7 @@ func TestDedup_IsLeader(t *testing.T) {
 	// Wait until we are leader
 	select {
 	case <-dedup.UpdateCh():
-	case <-time.After(2 * time.Second):
+	case <-time.After(4 * time.Second):
 		t.Fatalf("timeout")
 	}
 
@@ -53,8 +54,6 @@ func TestDedup_IsLeader(t *testing.T) {
 }
 
 func TestDedup_UpdateDeps(t *testing.T) {
-	t.Parallel()
-
 	// Create a template
 	tmpl, err := template.NewTemplate(&template.NewTemplateInput{
 		Contents: `template-2 {{ range service "consul" }}{{ .Node }}{{ end }}`,
@@ -93,8 +92,6 @@ func TestDedup_UpdateDeps(t *testing.T) {
 }
 
 func TestDedup_FollowerUpdate(t *testing.T) {
-	t.Parallel()
-
 	// hangs on this sometimes, so make as short as possible
 	lockWaitTime = 100 * time.Millisecond
 

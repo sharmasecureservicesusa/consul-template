@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
@@ -33,10 +36,7 @@ func BoolGoString(b *bool) string {
 // BoolPresent returns a boolean indicating if the pointer is nil, or if the
 // pointer is pointing to the zero value..
 func BoolPresent(b *bool) bool {
-	if b == nil {
-		return false
-	}
-	return true
+	return b != nil
 }
 
 // FileMode returns a pointer to the given os.FileMode.
@@ -69,6 +69,19 @@ func FileModePresent(o *os.FileMode) bool {
 		return false
 	}
 	return *o != 0
+}
+
+// Float64 returns a pointer to the given float64
+func Float64(f float64) *float64 {
+	return &f
+}
+
+// FloatGoString returns the value of the float for printing in a string.
+func FloatGoString(f *float64) string {
+	if f == nil {
+		return "(*float64)(nil)"
+	}
+	return fmt.Sprintf("%f", *f)
 }
 
 // Int returns a pointer to the given int.
@@ -132,7 +145,7 @@ func SignalPresent(s *os.Signal) bool {
 	if s == nil {
 		return false
 	}
-	return *s != signals.SIGNIL
+	return *s != signals.SIGNULL
 }
 
 // String returns a pointer to the given string.
@@ -185,7 +198,7 @@ func TimeDurationGoString(t *time.Duration) string {
 	if t == nil {
 		return "(*time.Duration)(nil)"
 	}
-	return fmt.Sprintf("%s", t)
+	return t.String()
 }
 
 // TimeDurationPresent returns a boolean indicating if the pointer is nil, or if the pointer is pointing to the zero value..

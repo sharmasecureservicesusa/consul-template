@@ -1,16 +1,20 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"os"
 	"os/signal"
 	"sync"
 	"time"
 
+	"github.com/coreos/go-systemd/v22/daemon"
 	"github.com/hashicorp/consul-template/config"
 	"github.com/hashicorp/consul-template/logging"
 	"github.com/hashicorp/consul-template/manager"
@@ -55,7 +59,7 @@ func NewCLI(out, err io.Writer) *CLI {
 	return &CLI{
 		outStream: out,
 		errStream: err,
-		signalCh:  make(chan os.Signal, 1),
+		signalCh:  make(chan os.Signal, 10),
 		stopCh:    make(chan struct{}),
 	}
 }
@@ -67,7 +71,7 @@ func (cli *CLI) Run(args []string) int {
 	config, paths, dry, isVersion, err := cli.ParseFlags(args[1:])
 	if err != nil {
 		if err == flag.ErrHelp {
-			fmt.Fprintf(cli.errStream, usage, version.Name)
+			fmt.Fprintf(cli.outStream, usage, version.Name)
 			return 0
 		}
 		fmt.Fprintln(cli.errStream, err.Error())
@@ -103,31 +107,66 @@ func (cli *CLI) Run(args []string) int {
 		return ExitCodeOK
 	}
 
+	// Create a context with cancellation
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Create a channel for signaling readiness to the systemd init system.
+	readyCh := make(chan struct{})
+
+	// Start a goroutine that listens for signals on the readyCh channel.
+	// When a signal (an empty struct) is received, it notifies systemd that
+	// the application is ready by calling daemon.SdNotify with SdNotifyReady.
+	// If an error occurs during the notification, it logs a warning message.
+	go func() {
+		for {
+			select {
+			case <-readyCh:
+				_, err := daemon.SdNotify(false, daemon.SdNotifyReady)
+				if err != nil {
+					log.Printf("[WARN] failed to signal readiness to systemd: %v", err)
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
 	// Initial runner
 	runner, err := manager.NewRunner(config, dry)
 	if err != nil {
 		return logError(err, ExitCodeRunnerError)
 	}
+
+	runner.SetReadyChannel(readyCh)
 	go runner.Start()
 
-	// Listen for signals
-	signal.Notify(cli.signalCh)
+	// Listen for monitored signals
+	signal.Notify(cli.signalCh, signals.MonitoredSignals...)
 
 	for {
 		select {
 		case err := <-runner.ErrCh:
-			// Check if the runner's error returned a specific exit status, and return
-			// that value. If no value was given, return a generic exit status.
+			// Check if the runner's error returned a specific exit status, and
+			// return that value.
+			// If no value was given, return a generic exit status.
 			code := ExitCodeRunnerError
 			if typed, ok := err.(manager.ErrExitable); ok {
 				code = typed.ExitStatus()
 			}
-			return logError(err, code)
+			switch code {
+			case 0:
+				log.Printf("[INFO] (cli) %s", err)
+				return ExitCodeOK
+			default:
+				return logError(err, code)
+			}
 		case <-runner.DoneCh:
 			return ExitCodeOK
 		case <-service_os.Shutdown_Channel():
 			fmt.Fprintf(cli.errStream, "Cleaning up...\n")
 			runner.StopImmediately()
+			cancel() // Cancel the context to stop the readyCh goroutine
 			return ExitCodeInterrupt
 		case s := <-cli.signalCh:
 			log.Printf("[DEBUG] (cli) receiving signal %q", s)
@@ -154,18 +193,12 @@ func (cli *CLI) Run(args []string) int {
 				if err != nil {
 					return logError(err, ExitCodeRunnerError)
 				}
+				runner.SetReadyChannel(readyCh)
 				go runner.Start()
 			case *config.KillSignal:
 				fmt.Fprintf(cli.errStream, "Cleaning up...\n")
 				runner.StopImmediately()
 				return ExitCodeInterrupt
-			case signals.SignalLookup["SIGCHLD"]:
-				// The SIGCHLD signal is sent to the parent of a child process when it
-				// exits, is interrupted, or resumes after being interrupted. We ignore
-				// this signal because the child process is monitored on its own.
-				//
-				// Also, the reason we do a lookup instead of a direct syscall.SIGCHLD
-				// is because that isn't defined on Windows.
 			default:
 				// Propagate the signal to the child process
 				runner.Signal(s)
@@ -213,7 +246,7 @@ func (cli *CLI) ParseFlags(args []string) (
 
 	// Parse the flags and options
 	flags := flag.NewFlagSet(version.Name, flag.ContinueOnError)
-	flags.SetOutput(ioutil.Discard)
+	flags.SetOutput(io.Discard)
 	flags.Usage = func() {}
 
 	flags.Var((funcVar)(func(s string) error {
@@ -295,6 +328,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		return nil
 	}), "consul-token", "")
 
+	flags.Var((funcVar)(func(s string) error {
+		c.Consul.TokenFile = config.String(s)
+		return nil
+	}), "consul-token-file", "")
+
 	flags.Var((funcDurationVar)(func(d time.Duration) error {
 		c.Consul.Transport.DialKeepAlive = config.TimeDuration(d)
 		return nil
@@ -339,7 +377,7 @@ func (cli *CLI) ParseFlags(args []string) (
 
 	flags.Var((funcVar)(func(s string) error {
 		c.Exec.Enabled = config.Bool(true)
-		c.Exec.Command = config.String(s)
+		c.Exec.Command = []string{s}
 		return nil
 	}), "exec", "")
 
@@ -371,6 +409,26 @@ func (cli *CLI) ParseFlags(args []string) (
 		return nil
 	}), "exec-splay", "")
 
+	flags.Var((funcBoolVar)(func(b bool) error {
+		c.Exec.Env.Pristine = config.Bool(b)
+		return nil
+	}), "exec-env-pristine", "")
+
+	flags.Var((funcVar)(func(s string) error {
+		c.Exec.Env.Custom = append(c.Exec.Env.Custom, s)
+		return nil
+	}), "exec-env-custom", "")
+
+	flags.Var((funcVar)(func(s string) error {
+		c.Exec.Env.Allowlist = append(c.Exec.Env.Allowlist, s)
+		return nil
+	}), "exec-env-allowlist", "")
+
+	flags.Var((funcVar)(func(s string) error {
+		c.Exec.Env.Denylist = append(c.Exec.Env.Denylist, s)
+		return nil
+	}), "exec-env-denylist", "")
+
 	flags.Var((funcVar)(func(s string) error {
 		sig, err := signals.Parse(s)
 		if err != nil {
@@ -385,6 +443,26 @@ func (cli *CLI) ParseFlags(args []string) (
 		return nil
 	}), "log-level", "")
 
+	flags.Var((funcVar)(func(s string) error {
+		c.FileLog.LogFilePath = config.String(s)
+		return nil
+	}), "log-file", "")
+
+	flags.Var((funcIntVar)(func(i int) error {
+		c.FileLog.LogRotateBytes = config.Int(i)
+		return nil
+	}), "log-rotate-bytes", "")
+
+	flags.Var((funcDurationVar)(func(d time.Duration) error {
+		c.FileLog.LogRotateDuration = config.TimeDuration(d)
+		return nil
+	}), "log-rotate-duration", "")
+
+	flags.Var((funcIntVar)(func(i int) error {
+		c.FileLog.LogRotateMaxFiles = config.Int(i)
+		return nil
+	}), "log-rotate-max-files", "")
+
 	flags.Var((funcDurationVar)(func(d time.Duration) error {
 		c.MaxStale = config.TimeDuration(d)
 		return nil
@@ -394,6 +472,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		c.Once = *(config.Bool(b))
 		return nil
 	}), "once", "")
+
+	flags.Var((funcBoolVar)(func(b bool) error {
+		c.ParseOnly = *(config.Bool(b))
+		return nil
+	}), "parse-only", "")
 
 	flags.Var((funcVar)(func(s string) error {
 		c.PidFile = config.String(s)
@@ -438,6 +521,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		return nil
 	}), "template", "")
 
+	flags.Var((funcBoolVar)(func(b bool) error {
+		c.TemplateErrFatal = config.Bool(b)
+		return nil
+	}), "template-error-fatal", "")
+
 	flags.Var((funcVar)(func(s string) error {
 		c.Vault.Address = config.String(s)
 		return nil
@@ -467,6 +555,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		c.Vault.Retry.MaxBackoff = config.TimeDuration(d)
 		return nil
 	}), "vault-retry-max-backoff", "")
+
+	flags.Var((funcVar)(func(s string) error {
+		c.Vault.ClientUserAgent = config.String(s)
+		return nil
+	}), "vault-client-user-agent", "")
 
 	flags.Var((funcBoolVar)(func(b bool) error {
 		c.Vault.SSL.Enabled = config.Bool(b)
@@ -523,6 +616,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		return nil
 	}), "vault-transport-max-idle-conns-per-host", "")
 
+	flags.Var((funcIntVar)(func(i int) error {
+		c.Vault.Transport.MaxConnsPerHost = config.Int(i)
+		return nil
+	}), "vault-transport-max-conns-per-host", "")
+
 	flags.Var((funcDurationVar)(func(d time.Duration) error {
 		c.Vault.Transport.TLSHandshakeTimeout = config.TimeDuration(d)
 		return nil
@@ -542,6 +640,11 @@ func (cli *CLI) ParseFlags(args []string) (
 		c.Vault.UnwrapToken = config.Bool(b)
 		return nil
 	}), "vault-unwrap-token", "")
+
+	flags.Var((funcDurationVar)(func(d time.Duration) error {
+		c.Vault.DefaultLeaseDuration = config.TimeDuration(d)
+		return nil
+	}), "vault-default-lease-duration", "")
 
 	flags.Var((funcVar)(func(s string) error {
 		w, err := config.ParseWaitConfig(s)
@@ -586,6 +689,11 @@ func loadConfigs(paths []string, o *config.Config) (*config.Config, error) {
 	}
 
 	finalC = finalC.Merge(o)
+	if o.TemplateErrFatal != nil {
+		for _, tmpl := range *finalC.Templates {
+			tmpl.ErrFatal = o.TemplateErrFatal
+		}
+	}
 	finalC.Finalize()
 	return finalC, nil
 }
@@ -598,11 +706,15 @@ func logError(err error, status int) int {
 
 func (cli *CLI) setup(conf *config.Config) (*config.Config, error) {
 	if err := logging.Setup(&logging.Config{
-		Level:          config.StringVal(conf.LogLevel),
-		Syslog:         config.BoolVal(conf.Syslog.Enabled),
-		SyslogFacility: config.StringVal(conf.Syslog.Facility),
-		SyslogName:     config.StringVal(conf.Syslog.Name),
-		Writer:         cli.errStream,
+		Level:             config.StringVal(conf.LogLevel),
+		LogFilePath:       config.StringVal(conf.FileLog.LogFilePath),
+		LogRotateBytes:    config.IntVal(conf.FileLog.LogRotateBytes),
+		LogRotateDuration: config.TimeDurationVal(conf.FileLog.LogRotateDuration),
+		LogRotateMaxFiles: config.IntVal(conf.FileLog.LogRotateMaxFiles),
+		Syslog:            config.BoolVal(conf.Syslog.Enabled),
+		SyslogFacility:    config.StringVal(conf.Syslog.Facility),
+		SyslogName:        config.StringVal(conf.Syslog.Name),
+		Writer:            cli.errStream,
 	}); err != nil {
 		return nil, err
 	}
@@ -669,6 +781,9 @@ Options:
   -consul-token=<token>
       Sets the Consul API token
 
+  -consul-token-file=<path>
+      Sets the path to a file containing the Consul API token
+
   -consul-transport-dial-keep-alive=<duration>
       Sets the amount of time to use for keep-alives
 
@@ -714,6 +829,27 @@ Options:
   -exec-splay=<duration>
       Amount of time to wait before sending signals
 
+  -exec-env-pristine
+      Child process should not inherit the parent process's environment.
+
+  -exec-env-custom
+      Additional custom environment variables to inject into the child's
+      runtime. Even if pristine, allowlist, or denylist is specified, all
+      values in this option are given to the child process. Can be specified
+      multiple times.
+
+  -exec-env-allowlist
+      List of environment variables to exclusively include in the list of
+      environment variables exposed to the child process. Only those environment
+      variables matching the given patterns are exposed to the child process.
+      Wildcards are permitted. Can be specified multiple times.
+
+  -exec-env-denylist
+      List of environment variables to exclusively prohibit in the list of
+      environment variables exposed to the child process. The values in this
+      option take precedence over the values in the allowlist.
+      Wildcards are permitted. Can be specified multiple times.
+
   -kill-signal=<signal>
       Signal to listen to gracefully terminate the process
 
@@ -726,6 +862,9 @@ Options:
 
   -once
       Do not run the process as a daemon. This disables wait/quiescence timers.
+
+  -parse-only
+      Do not process templates. Parse them for structure.
 
   -pid-file=<path>
       Path on disk to write the PID of the process
@@ -751,7 +890,11 @@ Options:
       attribute is supplied, the -syslog flag must also be supplied
 
   -template=<template>
-       Adds a new template to watch on disk in the format 'in:out(:command)'
+      Adds a new template to watch on disk in the format 'in:out(:command)'
+
+  -template-error-fatal=<bool>
+      Control whether template errors cause consul-template to immediately exit.
+      This overrides the per-template setting.
 
   -vault-addr=<address>
       Sets the address of the Vault server
@@ -813,12 +956,19 @@ Options:
   -vault-transport-max-idle-conns-per-host=<int>
       Sets the maximum number of idle connections to permit per host
 
+  -vault-transport-max-conns-per-host=<int>
+      Sets the maximum number of total connections to permit per host
+
   -vault-transport-tls-handshake-timeout=<duration>
       Sets the handshake timeout
 
   -vault-unwrap-token
       Unwrap the provided Vault API token (see Vault documentation for more
       information on this feature)
+
+  -vault-default-lease-duration=<duration>
+	  configures the default lease duration when not explicitly
+	  set by vault
 
   -wait=<duration>
       Sets the 'min(:max)' amount of time to wait before writing a template (and

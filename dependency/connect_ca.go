@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -7,10 +10,8 @@ import (
 	"github.com/pkg/errors"
 )
 
-var (
-	// Ensure implements
-	_ Dependency = (*ConnectCAQuery)(nil)
-)
+// Ensure implements
+var _ Dependency = (*ConnectCAQuery)(nil)
 
 type ConnectCAQuery struct {
 	stopCh chan struct{}
@@ -49,7 +50,6 @@ func (d *ConnectCAQuery) Fetch(clients *ClientSet, opts *QueryOptions) (
 	rm := &ResponseMetadata{
 		LastIndex:   md.LastIndex,
 		LastContact: md.LastContact,
-		Block:       true,
 	}
 
 	return certs.Roots, rm, nil

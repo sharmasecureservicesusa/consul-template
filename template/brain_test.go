@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package template
 
 import (
@@ -8,7 +11,6 @@ import (
 )
 
 func TestNewBrain(t *testing.T) {
-	t.Parallel()
 	b := NewBrain()
 
 	if b.data == nil {
@@ -21,7 +23,6 @@ func TestNewBrain(t *testing.T) {
 }
 
 func TestRecall(t *testing.T) {
-	t.Parallel()
 	b := NewBrain()
 
 	d, err := dep.NewCatalogNodesQuery("")
@@ -30,7 +31,7 @@ func TestRecall(t *testing.T) {
 	}
 
 	nodes := []*dep.Node{
-		&dep.Node{
+		{
 			Node:    "node",
 			Address: "address",
 		},
@@ -50,7 +51,6 @@ func TestRecall(t *testing.T) {
 }
 
 func TestForceSet(t *testing.T) {
-	t.Parallel()
 	b := NewBrain()
 
 	d, err := dep.NewCatalogNodesQuery("")
@@ -59,7 +59,7 @@ func TestForceSet(t *testing.T) {
 	}
 
 	nodes := []*dep.Node{
-		&dep.Node{
+		{
 			Node:    "node",
 			Address: "address",
 		},
@@ -79,7 +79,6 @@ func TestForceSet(t *testing.T) {
 }
 
 func TestForget(t *testing.T) {
-	t.Parallel()
 	b := NewBrain()
 
 	d, err := dep.NewCatalogNodesQuery("")
@@ -88,7 +87,7 @@ func TestForget(t *testing.T) {
 	}
 
 	nodes := []*dep.Node{
-		&dep.Node{
+		{
 			Node:    "node",
 			Address: "address",
 		},

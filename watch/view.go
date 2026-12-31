@@ -1,6 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package watch
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math/rand"
@@ -10,6 +14,8 @@ import (
 
 	dep "github.com/hashicorp/consul-template/dependency"
 )
+
+var errLookup = fmt.Errorf("lookup error")
 
 // View is a representation of a Dependency and the most recent data it has
 // received from Consul.
@@ -36,6 +42,9 @@ type View struct {
 
 	// once determines if this view should receive data exactly once.
 	once bool
+	// failLookupErrors triggers error when a dependency Fetch fails to
+	// return data after the first pass.
+	failLookupErrors bool
 
 	// retryFunc is the function to invoke on failure to determine if a retry
 	// should be attempted.
@@ -64,6 +73,10 @@ type NewViewInput struct {
 	// Once indicates this view should poll for data exactly one time.
 	Once bool
 
+	// FailLookupErrors triggers error when a dependency Fetch fails to
+	// return data after the first pass.
+	FailLookupErrors bool
+
 	// RetryFunc is a function which dictates how this view should retry on
 	// upstream errors.
 	RetryFunc RetryFunc
@@ -77,6 +90,7 @@ func NewView(i *NewViewInput) (*View, error) {
 		blockQueryWaitTime: i.BlockQueryWaitTime,
 		maxStale:           i.MaxStale,
 		once:               i.Once,
+		failLookupErrors:   i.FailLookupErrors,
 		retryFunc:          i.RetryFunc,
 		stopCh:             make(chan struct{}, 1),
 	}, nil
@@ -107,7 +121,7 @@ func (v *View) DataAndLastIndex() (interface{}, uint64) {
 // accounts for interrupts on the interrupt channel. This allows the poll
 // function to be fired in a goroutine, but then halted even if the fetch
 // function is in the middle of a blocking query.
-func (v *View) poll(viewCh chan<- *View, errCh chan<- error) {
+func (v *View) poll(viewCh chan<- *View, errCh chan<- error, serverErrCh chan<- error) {
 	var retries int
 
 	for {
@@ -146,8 +160,9 @@ func (v *View) poll(viewCh chan<- *View, errCh chan<- error) {
 			retries = 0
 			goto WAIT
 		case err := <-fetchErrCh:
-			if v.retryFunc != nil {
+			if !errors.Is(err, errLookup) && v.retryFunc != nil {
 				retry, sleep := v.retryFunc(retries)
+				serverErrCh <- err
 				if retry {
 					log.Printf("[WARN] (view) %s (retry attempt %d after %q)",
 						err, retries+1, sleep)
@@ -159,9 +174,8 @@ func (v *View) poll(viewCh chan<- *View, errCh chan<- error) {
 						return
 					}
 				}
+				log.Printf("[ERR] (view) %s (exceeded maximum retries)", err)
 			}
-
-			log.Printf("[ERR] (view) %s (exceeded maximum retries)", err)
 
 			// Push the error back up to the watcher
 			select {
@@ -190,6 +204,7 @@ func (v *View) fetch(doneCh, successCh chan<- struct{}, errCh chan<- error) {
 		allowStale = true
 	}
 
+	firstLoop := true // to disable rate limiting on first pass
 	for {
 		// If the view was stopped, short-circuit this loop. This prevents a bug
 		// where a view can get "lost" in the event Consul Template is reloaded.
@@ -240,10 +255,18 @@ func (v *View) fetch(doneCh, successCh chan<- struct{}, errCh chan<- error) {
 			allowStale = true
 		}
 
-		if dur := rateLimiter(start); dur > 1 {
-			time.Sleep(dur)
+		if v.failLookupErrors && !firstLoop && !v.receivedData {
+			errCh <- errLookup
+			return
 		}
 
+		if dur := rateLimiter(start); dur > 1 && !firstLoop {
+			time.Sleep(dur)
+		}
+		firstLoop = false
+
+		// blocking queries that return due to block timeout
+		// will have the same index
 		if rm.LastIndex == v.lastIndex {
 			log.Printf("[TRACE] (view) %s no new data (index was the same)", v.dependency)
 			continue
@@ -264,7 +287,10 @@ func (v *View) fetch(doneCh, successCh chan<- struct{}, errCh chan<- error) {
 			continue
 		}
 
-		if data == nil && rm.Block {
+		// this is for queries that are blocking but return a nil value on
+		// lookup failures, but you want the dependency to act like it is still
+		// blocking and loop back and hit it again.
+		if data == nil && rm.BlockOnNil {
 			log.Printf("[TRACE] (view) %s asked for blocking query", v.dependency)
 			v.dataLock.Unlock()
 			continue

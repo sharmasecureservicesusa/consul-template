@@ -1,7 +1,9 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
-	"io/ioutil"
 	"os"
 	"strings"
 	"testing"
@@ -14,18 +16,13 @@ func TestVaultAgentTokenQuery_Fetch(t *testing.T) {
 	// Don't use t.Parallel() here as the SetToken() calls are global and break
 	// other tests if run in parallel
 
-	// reset token back to original
-	vc := testClients.Vault()
-	token := vc.Token()
-	defer vc.SetToken(token)
-
 	// Set up the Vault token file.
-	tokenFile, err := ioutil.TempFile("", "token1")
+	tokenFile, err := os.CreateTemp("", "token1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.Remove(tokenFile.Name())
-	renderer.AtomicWrite(tokenFile.Name(), false, []byte("token"), 0644, false)
+	renderer.AtomicWrite(tokenFile.Name(), false, []byte("token"), 0o644, false)
 
 	d, err := NewVaultAgentTokenQuery(tokenFile.Name())
 	if err != nil {
@@ -33,27 +30,25 @@ func TestVaultAgentTokenQuery_Fetch(t *testing.T) {
 	}
 
 	clientSet := testClients
-	_, _, err = d.Fetch(clientSet, nil)
+	token, _, err := d.Fetch(clientSet, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	assert.Equal(t, "token", clientSet.Vault().Token())
+	assert.Equal(t, "token", token)
 
 	// Update the contents.
 	renderer.AtomicWrite(
-		tokenFile.Name(), false, []byte("another_token"), 0644, false)
-	_, _, err = d.Fetch(clientSet, nil)
+		tokenFile.Name(), false, []byte("another_token"), 0o644, false)
+	token, _, err = d.Fetch(clientSet, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	assert.Equal(t, "another_token", clientSet.Vault().Token())
+	assert.Equal(t, "another_token", token)
 }
 
 func TestVaultAgentTokenQuery_Fetch_missingFile(t *testing.T) {
-	t.Parallel()
-
 	// Use a non-existant token file path.
 	d, err := NewVaultAgentTokenQuery("/tmp/invalid-file")
 	if err != nil {

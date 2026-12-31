@@ -1,6 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
@@ -8,17 +12,27 @@ import (
 	"time"
 
 	consulapi "github.com/hashicorp/consul/api"
+	nomadapi "github.com/hashicorp/nomad/api"
 )
 
 const (
-	dcRe          = `(@(?P<dc>[[:word:]\.\-\_]+))?`
-	keyRe         = `/?(?P<key>[^@]+)`
-	filterRe      = `(\|(?P<filter>[[:word:]\,]+))?`
-	serviceNameRe = `(?P<name>[[:word:]\-\_]+)`
-	nodeNameRe    = `(?P<name>[[:word:]\.\-\_]+)`
-	nearRe        = `(~(?P<near>[[:word:]\.\-\_]+))?`
-	prefixRe      = `/?(?P<prefix>[^@]+)`
-	tagRe         = `((?P<tag>[[:word:]=:\.\-\_]+)\.)?`
+	dcRe           = `(@(?P<dc>[[:word:]\.\-\_]+))?`
+	keyRe          = `/?(?P<key>[^@\?]+)`
+	filterRe       = `(\|(?P<filter>[[:word:]\,]+))?`
+	serviceNameRe  = `(?P<name>[[:word:]\-\_]+)`
+	queryRe        = `(\?(?P<query>[[:word:]\-\_\=\&]+))?`
+	nodeNameRe     = `(?P<name>[[:word:]\.\-\_]+)`
+	nearRe         = `(~(?P<near>[[:word:]\.\-\_]+))?`
+	prefixRe       = `/?(?P<prefix>[^@\?]+)`
+	tagRe          = `((?P<tag>[[:word:]=:\.\-\_]+)\.)?`
+	regionRe       = `(@(?P<region>[[:word:]\.\-\_]+))?`
+	nvPathRe       = `/?(?P<path>[^@]+)`
+	nvNamespaceRe  = `(@(?P<namespace>[[:word:]\-\_]+))?`
+	nvListPrefixRe = `/?(?P<prefix>[^@]*)`
+	nvListNSRe     = `(@(?P<namespace>([[:word:]\-\_]+|\*)))?`
+	nvRegionRe     = `(\.(?P<region>[[:word:]\-\_]+))?`
+
+	DefaultNonBlockingQuerySleepTime = 15 * time.Second
 )
 
 type Type int
@@ -27,6 +41,7 @@ const (
 	TypeConsul Type = iota
 	TypeVault
 	TypeLocal
+	TypeNomad
 )
 
 // Dependency is an interface for a dependency that Consul Template is capable
@@ -34,7 +49,16 @@ const (
 type Dependency interface {
 	Fetch(*ClientSet, *QueryOptions) (interface{}, *ResponseMetadata, error)
 	CanShare() bool
+
+	// String is used to uniquely identify a dependency. If a dependency receives arguments and
+	// may be used multiple times w/ different args, then it should make sure to differentiate
+	// itself based on those args; otherwise, only one instance of the dependency will be created.
+	//
+	// For example: Calling the exportedServices func multiple times in a template for different
+	// partitions will result in the first partition provided being used repeatedly - regardless of the
+	// partition provided in later calls - if the partition name is not included in the output of String.
 	String() string
+
 	Stop()
 	Type() Type
 }
@@ -46,13 +70,19 @@ type ServiceTags []string
 // client-agnostic, and the dependency determines which, if any, of the options
 // to use.
 type QueryOptions struct {
-	AllowStale        bool
-	Datacenter        string
-	Near              string
-	RequireConsistent bool
-	VaultGrace        time.Duration
-	WaitIndex         uint64
-	WaitTime          time.Duration
+	AllowStale          bool
+	Datacenter          string
+	Region              string
+	Near                string
+	Choose              string
+	RequireConsistent   bool
+	VaultGrace          time.Duration
+	WaitIndex           uint64
+	WaitTime            time.Duration
+	ConsulPeer          string
+	ConsulPartition     string
+	ConsulNamespace     string
+	ConsulSamenessGroup string
 }
 
 func (q *QueryOptions) Merge(o *QueryOptions) *QueryOptions {
@@ -72,7 +102,7 @@ func (q *QueryOptions) Merge(o *QueryOptions) *QueryOptions {
 		return &r
 	}
 
-	if o.AllowStale != false {
+	if o.AllowStale {
 		r.AllowStale = o.AllowStale
 	}
 
@@ -80,11 +110,19 @@ func (q *QueryOptions) Merge(o *QueryOptions) *QueryOptions {
 		r.Datacenter = o.Datacenter
 	}
 
+	if o.Region != "" {
+		r.Region = o.Region
+	}
+
 	if o.Near != "" {
 		r.Near = o.Near
 	}
 
-	if o.RequireConsistent != false {
+	if o.Choose != "" {
+		r.Choose = o.Choose
+	}
+
+	if o.RequireConsistent {
 		r.RequireConsistent = o.RequireConsistent
 	}
 
@@ -96,6 +134,22 @@ func (q *QueryOptions) Merge(o *QueryOptions) *QueryOptions {
 		r.WaitTime = o.WaitTime
 	}
 
+	if o.ConsulNamespace != "" {
+		r.ConsulNamespace = o.ConsulNamespace
+	}
+
+	if o.ConsulPartition != "" {
+		r.ConsulPartition = o.ConsulPartition
+	}
+
+	if o.ConsulPeer != "" {
+		r.ConsulPeer = o.ConsulPeer
+	}
+
+	if o.ConsulSamenessGroup != "" {
+		r.ConsulSamenessGroup = o.ConsulSamenessGroup
+	}
+
 	return &r
 }
 
@@ -103,10 +157,59 @@ func (q *QueryOptions) ToConsulOpts() *consulapi.QueryOptions {
 	return &consulapi.QueryOptions{
 		AllowStale:        q.AllowStale,
 		Datacenter:        q.Datacenter,
+		Namespace:         q.ConsulNamespace,
+		Partition:         q.ConsulPartition,
+		SamenessGroup:     q.ConsulSamenessGroup,
+		Peer:              q.ConsulPeer,
 		Near:              q.Near,
 		RequireConsistent: q.RequireConsistent,
 		WaitIndex:         q.WaitIndex,
 		WaitTime:          q.WaitTime,
+	}
+}
+
+// GetConsulQueryOpts parses optional consul query params into key pairs.
+// supports namespace, peer and partition params
+func GetConsulQueryOpts(queryMap map[string]string, endpointLabel string) (url.Values, error) {
+	queryParams := url.Values{}
+
+	if queryRaw := queryMap["query"]; queryRaw != "" {
+		var err error
+		queryParams, err = url.ParseQuery(queryRaw)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"%s: invalid query: %q: %s", endpointLabel, queryRaw, err)
+		}
+		// Validate keys.
+		for key := range queryParams {
+			switch key {
+			case QueryNamespace,
+				QueryPeer,
+				QueryPartition,
+				QuerySamenessGroup:
+			default:
+				return nil,
+					fmt.Errorf("%s: invalid query parameter key %q in query %q: supported keys: %s,%s,%s,%s", endpointLabel, key, queryRaw, QueryNamespace, QueryPeer, QueryPartition, QuerySamenessGroup)
+			}
+		}
+	}
+
+	return queryParams, nil
+}
+
+func (q *QueryOptions) ToNomadOpts() *nomadapi.QueryOptions {
+	var params map[string]string
+	if q.Choose != "" {
+		params = map[string]string{
+			"choose": q.Choose,
+		}
+	}
+	return &nomadapi.QueryOptions{
+		AllowStale: q.AllowStale,
+		Region:     q.Region,
+		Params:     params,
+		WaitIndex:  q.WaitIndex,
+		WaitTime:   q.WaitTime,
 	}
 }
 
@@ -121,8 +224,28 @@ func (q *QueryOptions) String() string {
 		u.Add("dc", q.Datacenter)
 	}
 
+	if q.Region != "" {
+		u.Add("region", q.Region)
+	}
+
+	if q.ConsulNamespace != "" {
+		u.Add(QueryNamespace, q.ConsulNamespace)
+	}
+
+	if q.ConsulPeer != "" {
+		u.Add(QueryPeer, q.ConsulPeer)
+	}
+
+	if q.ConsulPartition != "" {
+		u.Add(QueryPartition, q.ConsulPartition)
+	}
+
 	if q.Near != "" {
 		u.Add("near", q.Near)
+	}
+
+	if q.Choose != "" {
+		u.Add("choose", q.Choose)
 	}
 
 	if q.RequireConsistent {
@@ -145,16 +268,14 @@ func (q *QueryOptions) String() string {
 type ResponseMetadata struct {
 	LastIndex   uint64
 	LastContact time.Duration
-	Block       bool
+	BlockOnNil  bool // keep blocking on `nil` data returns
 }
 
 // deepCopyAndSortTags deep copies the tags in the given string slice and then
 // sorts and returns the copied result.
 func deepCopyAndSortTags(tags []string) []string {
 	newTags := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		newTags = append(newTags, tag)
-	}
+	newTags = append(newTags, tags...)
 	sort.Strings(newTags)
 	return newTags
 }

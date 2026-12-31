@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -14,16 +17,18 @@ var (
 	_ Dependency = (*KVGetQuery)(nil)
 
 	// KVGetQueryRe is the regular expression to use.
-	KVGetQueryRe = regexp.MustCompile(`\A` + keyRe + dcRe + `\z`)
+	KVGetQueryRe = regexp.MustCompile(`\A` + keyRe + queryRe + dcRe + `\z`)
 )
 
 // KVGetQuery queries the KV store for a single key.
 type KVGetQuery struct {
 	stopCh chan struct{}
 
-	dc    string
-	key   string
-	block bool
+	dc         string
+	key        string
+	blockOnNil bool
+	namespace  string
+	partition  string
 }
 
 // NewKVGetQuery parses a string into a dependency.
@@ -33,10 +38,16 @@ func NewKVGetQuery(s string) (*KVGetQuery, error) {
 	}
 
 	m := regexpMatch(KVGetQueryRe, s)
+	queryParams, err := GetConsulQueryOpts(m, "kv.get")
+	if err != nil {
+		return nil, err
+	}
 	return &KVGetQuery{
-		stopCh: make(chan struct{}, 1),
-		dc:     m["dc"],
-		key:    m["key"],
+		stopCh:    make(chan struct{}, 1),
+		dc:        m["dc"],
+		key:       m["key"],
+		namespace: queryParams.Get(QueryNamespace),
+		partition: queryParams.Get(QueryPartition),
 	}, nil
 }
 
@@ -49,7 +60,9 @@ func (d *KVGetQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{},
 	}
 
 	opts = opts.Merge(&QueryOptions{
-		Datacenter: d.dc,
+		Datacenter:      d.dc,
+		ConsulPartition: d.partition,
+		ConsulNamespace: d.namespace,
 	})
 
 	log.Printf("[TRACE] %s: GET %s", d, &url.URL{
@@ -57,6 +70,9 @@ func (d *KVGetQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{},
 		RawQuery: opts.String(),
 	})
 
+	// NOTE that the Consul HTTP KV API returns a 404 on failed gets, but the
+	// Consul Go API Package ignores those for KV Gets, returning nil data and
+	// a nil error (ie. only qm will have a value).
 	pair, qm, err := clients.Consul().KV().Get(d.key, opts.ToConsulOpts())
 	if err != nil {
 		return nil, nil, errors.Wrap(err, d.String())
@@ -65,7 +81,7 @@ func (d *KVGetQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{},
 	rm := &ResponseMetadata{
 		LastIndex:   qm.LastIndex,
 		LastContact: qm.LastContact,
-		Block:       d.block,
+		BlockOnNil:  d.blockOnNil,
 	}
 
 	if pair == nil {
@@ -80,7 +96,7 @@ func (d *KVGetQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{},
 
 // EnableBlocking turns this into a blocking KV query.
 func (d *KVGetQuery) EnableBlocking() {
-	d.block = true
+	d.blockOnNil = true
 }
 
 // CanShare returns a boolean if this dependency is shareable.
@@ -94,8 +110,14 @@ func (d *KVGetQuery) String() string {
 	if d.dc != "" {
 		key = key + "@" + d.dc
 	}
+	if d.partition != "" {
+		key = key + "@partition=" + d.partition
+	}
+	if d.namespace != "" {
+		key = key + "@ns=" + d.namespace
+	}
 
-	if d.block {
+	if d.blockOnNil {
 		return fmt.Sprintf("kv.block(%s)", key)
 	}
 	return fmt.Sprintf("kv.get(%s)", key)

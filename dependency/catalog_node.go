@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -16,7 +19,7 @@ var (
 	_ Dependency = (*CatalogNodeQuery)(nil)
 
 	// CatalogNodeQueryRe is the regular expression to use.
-	CatalogNodeQueryRe = regexp.MustCompile(`\A` + nodeNameRe + dcRe + `\z`)
+	CatalogNodeQueryRe = regexp.MustCompile(`\A` + nodeNameRe + queryRe + dcRe + `\z`)
 )
 
 func init() {
@@ -28,8 +31,10 @@ func init() {
 type CatalogNodeQuery struct {
 	stopCh chan struct{}
 
-	dc   string
-	name string
+	dc        string
+	name      string
+	namespace string
+	partition string
 }
 
 // CatalogNode is a wrapper around the node and its services.
@@ -57,10 +62,17 @@ func NewCatalogNodeQuery(s string) (*CatalogNodeQuery, error) {
 	}
 
 	m := regexpMatch(CatalogNodeQueryRe, s)
+	queryParams, err := GetConsulQueryOpts(m, "catalog.node")
+	if err != nil {
+		return nil, err
+	}
+
 	return &CatalogNodeQuery{
-		dc:     m["dc"],
-		name:   m["name"],
-		stopCh: make(chan struct{}, 1),
+		dc:        m["dc"],
+		name:      m["name"],
+		stopCh:    make(chan struct{}, 1),
+		namespace: queryParams.Get(QueryNamespace),
+		partition: queryParams.Get(QueryPartition),
 	}, nil
 }
 
@@ -74,7 +86,9 @@ func (d *CatalogNodeQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interf
 	}
 
 	opts = opts.Merge(&QueryOptions{
-		Datacenter: d.dc,
+		Datacenter:      d.dc,
+		ConsulPartition: d.partition,
+		ConsulNamespace: d.namespace,
 	})
 
 	// Grab the name
@@ -85,7 +99,7 @@ func (d *CatalogNodeQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interf
 		var err error
 		name, err = clients.Consul().Agent().NodeName()
 		if err != nil {
-			return nil, nil, errors.Wrapf(err, d.String())
+			return nil, nil, errors.Wrap(err, d.String())
 		}
 	}
 
@@ -151,6 +165,12 @@ func (d *CatalogNodeQuery) String() string {
 	if d.dc != "" {
 		name = name + "@" + d.dc
 	}
+	if d.partition != "" {
+		name = name + "@partition=" + d.partition
+	}
+	if d.namespace != "" {
+		name = name + "@ns=" + d.namespace
+	}
 
 	if name == "" {
 		return "catalog.node"
@@ -175,7 +195,7 @@ func (s ByService) Len() int      { return len(s) }
 func (s ByService) Swap(i, j int) { s[i], s[j] = s[j], s[i] }
 func (s ByService) Less(i, j int) bool {
 	if s[i].Service == s[j].Service {
-		return s[i].ID <= s[j].ID
+		return s[i].ID < s[j].ID
 	}
-	return s[i].Service <= s[j].Service
+	return s[i].Service < s[j].Service
 }

@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -20,6 +23,11 @@ const (
 	HealthCritical = "critical"
 	HealthMaint    = "maintenance"
 
+	QueryNamespace     = "ns"
+	QueryPartition     = "partition"
+	QueryPeer          = "peer"
+	QuerySamenessGroup = "sameness-group"
+
 	NodeMaint    = "_node_maintenance"
 	ServiceMaint = "_service_maintenance:"
 )
@@ -29,7 +37,7 @@ var (
 	_ Dependency = (*HealthServiceQuery)(nil)
 
 	// HealthServiceQueryRe is the regular expression to use.
-	HealthServiceQueryRe = regexp.MustCompile(`\A` + tagRe + serviceNameRe + dcRe + nearRe + filterRe + `\z`)
+	HealthServiceQueryRe = regexp.MustCompile(`\A` + tagRe + serviceNameRe + queryRe + dcRe + nearRe + filterRe + `\z`)
 )
 
 func init() {
@@ -59,12 +67,16 @@ type HealthService struct {
 type HealthServiceQuery struct {
 	stopCh chan struct{}
 
-	dc      string
-	filters []string
-	name    string
-	near    string
-	tag     string
-	connect bool
+	dc            string
+	filters       []string
+	name          string
+	near          string
+	tag           string
+	connect       bool
+	partition     string
+	peer          string
+	namespace     string
+	samenessGroup string
 }
 
 // NewHealthServiceQuery processes the strings to build a service dependency.
@@ -107,15 +119,30 @@ func healthServiceQuery(s string, connect bool) (*HealthServiceQuery, error) {
 		filters = []string{HealthPassing}
 	}
 
-	return &HealthServiceQuery{
-		stopCh:  make(chan struct{}, 1),
-		dc:      m["dc"],
-		filters: filters,
-		name:    m["name"],
-		near:    m["near"],
-		tag:     m["tag"],
-		connect: connect,
-	}, nil
+	queryParams, err := GetConsulQueryOpts(m, "health.service")
+	if err != nil {
+		return nil, err
+	}
+
+	if queryParams.Get(QuerySamenessGroup) != "" && queryParams.Get(QueryPeer) != "" {
+		return nil, fmt.Errorf("health.service: cannot specify both %s and %s", QueryPeer, QuerySamenessGroup)
+	}
+
+	qry := &HealthServiceQuery{
+		stopCh:        make(chan struct{}, 1),
+		dc:            m["dc"],
+		filters:       filters,
+		name:          m["name"],
+		near:          m["near"],
+		tag:           m["tag"],
+		connect:       connect,
+		namespace:     queryParams.Get(QueryNamespace),
+		peer:          queryParams.Get(QueryPeer),
+		partition:     queryParams.Get(QueryPartition),
+		samenessGroup: queryParams.Get(QuerySamenessGroup),
+	}
+
+	return qry, nil
 }
 
 // Fetch queries the Consul API defined by the given client and returns a slice
@@ -128,8 +155,12 @@ func (d *HealthServiceQuery) Fetch(clients *ClientSet, opts *QueryOptions) (inte
 	}
 
 	opts = opts.Merge(&QueryOptions{
-		Datacenter: d.dc,
-		Near:       d.near,
+		Datacenter:          d.dc,
+		Near:                d.near,
+		ConsulNamespace:     d.namespace,
+		ConsulPartition:     d.partition,
+		ConsulPeer:          d.peer,
+		ConsulSamenessGroup: d.samenessGroup,
 	})
 
 	u := &url.URL{
@@ -231,11 +262,26 @@ func (d *HealthServiceQuery) String() string {
 	if d.dc != "" {
 		name = name + "@" + d.dc
 	}
+	if d.partition != "" {
+		name = name + "@partition=" + d.partition
+	}
+	if d.namespace != "" {
+		name = name + "@ns=" + d.namespace
+	}
+	if d.peer != "" {
+		name = name + "@peer=" + d.peer
+	}
+	if d.samenessGroup != "" {
+		name = name + "@sameness-group=" + d.samenessGroup
+	}
 	if d.near != "" {
 		name = name + "~" + d.near
 	}
 	if len(d.filters) > 0 {
 		name = name + "|" + strings.Join(d.filters, ",")
+	}
+	if d.connect {
+		return fmt.Sprintf("health.connect(%s)", name)
 	}
 	return fmt.Sprintf("health.service(%s)", name)
 }
@@ -265,7 +311,7 @@ func (s ByNodeThenID) Less(i, j int) bool {
 	if s[i].Node < s[j].Node {
 		return true
 	} else if s[i].Node == s[j].Node {
-		return s[i].ID <= s[j].ID
+		return s[i].ID < s[j].ID
 	}
 	return false
 }

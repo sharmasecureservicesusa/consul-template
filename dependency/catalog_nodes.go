@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -16,7 +19,7 @@ var (
 	_ Dependency = (*CatalogNodesQuery)(nil)
 
 	// CatalogNodesQueryRe is the regular expression to use.
-	CatalogNodesQueryRe = regexp.MustCompile(`\A` + dcRe + nearRe + `\z`)
+	CatalogNodesQueryRe = regexp.MustCompile(`\A` + queryRe + dcRe + nearRe + `\z`)
 )
 
 func init() {
@@ -37,8 +40,10 @@ type Node struct {
 type CatalogNodesQuery struct {
 	stopCh chan struct{}
 
-	dc   string
-	near string
+	dc        string
+	near      string
+	namespace string
+	partition string
 }
 
 // NewCatalogNodesQuery parses the given string into a dependency. If the name is
@@ -49,10 +54,17 @@ func NewCatalogNodesQuery(s string) (*CatalogNodesQuery, error) {
 	}
 
 	m := regexpMatch(CatalogNodesQueryRe, s)
+	queryParams, err := GetConsulQueryOpts(m, "catalog.nodes")
+	if err != nil {
+		return nil, err
+	}
+
 	return &CatalogNodesQuery{
-		dc:     m["dc"],
-		near:   m["near"],
-		stopCh: make(chan struct{}, 1),
+		dc:        m["dc"],
+		near:      m["near"],
+		stopCh:    make(chan struct{}, 1),
+		namespace: queryParams.Get(QueryNamespace),
+		partition: queryParams.Get(QueryPartition),
 	}, nil
 }
 
@@ -66,8 +78,10 @@ func (d *CatalogNodesQuery) Fetch(clients *ClientSet, opts *QueryOptions) (inter
 	}
 
 	opts = opts.Merge(&QueryOptions{
-		Datacenter: d.dc,
-		Near:       d.near,
+		Datacenter:      d.dc,
+		Near:            d.near,
+		ConsulPartition: d.partition,
+		ConsulNamespace: d.namespace,
 	})
 
 	log.Printf("[TRACE] %s: GET %s", d, &url.URL{
@@ -117,6 +131,12 @@ func (d *CatalogNodesQuery) String() string {
 	if d.dc != "" {
 		name = name + "@" + d.dc
 	}
+	if d.partition != "" {
+		name = name + "@partition=" + d.partition
+	}
+	if d.namespace != "" {
+		name = name + "@ns=" + d.namespace
+	}
 	if d.near != "" {
 		name = name + "~" + d.near
 	}
@@ -144,7 +164,7 @@ func (s ByNode) Len() int      { return len(s) }
 func (s ByNode) Swap(i, j int) { s[i], s[j] = s[j], s[i] }
 func (s ByNode) Less(i, j int) bool {
 	if s[i].Node == s[j].Node {
-		return s[i].Address <= s[j].Address
+		return s[i].Address < s[j].Address
 	}
-	return s[i].Node <= s[j].Node
+	return s[i].Node < s[j].Node
 }

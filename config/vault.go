@@ -1,6 +1,10 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
+	"crypto/tls"
 	"fmt"
 	"time"
 
@@ -27,6 +31,21 @@ const (
 	// DefaultVaultRetryMaxAttempts is the default maximum number of attempts to
 	// retry before quitting.
 	DefaultVaultRetryMaxAttempts = 5
+
+	// DefaultVaultLeaseDuration is the default lease duration in seconds.
+	DefaultVaultLeaseDuration = 5 * time.Minute
+
+	// DefaultLeaseRenewalThreshold is the default fraction of a non-renewable
+	// lease to wait for before refreshing
+	DefaultLeaseRenewalThreshold = .90
+
+	// DefaultK8SServiceAccountTokenPath is a default path to a file
+	// with service token for the k8s auth method.
+	DefaultK8SServiceAccountTokenPath = "/run/secrets/kubernetes.io/serviceaccount/token"
+
+	// DefaultK8SServiceMountPath is a default value of the k8s auth method
+	// login path.
+	DefaultK8SServiceMountPath = "kubernetes"
 )
 
 // VaultConfig is the configuration for connecting to a vault server.
@@ -50,6 +69,12 @@ type VaultConfig struct {
 	// SSL indicates we should use a secure connection while talking to Vault.
 	SSL *SSLConfig `mapstructure:"ssl"`
 
+	// TLSConfig allows direct configuration of TLS settings for the Vault client.
+	// This is intended for programmatic use only and cannot be set via configuration files.
+	// When present, this takes precedence over the SSL field configuration.
+	// It is an error to set both TLSConfig and SSL fields.
+	TLSConfig *tls.Config `mapstructure:"-" json:"-"`
+
 	// Token is the Vault token to communicate with for requests. It may be
 	// a wrapped token or a real token. This can also be set via the VAULT_TOKEN
 	// environment variable, or via the VaultAgentTokenFile.
@@ -67,6 +92,47 @@ type VaultConfig struct {
 
 	// UnwrapToken unwraps the provided Vault token as a wrapped token.
 	UnwrapToken *bool `mapstructure:"unwrap_token"`
+
+	// ClientUserAgent is the User-Agent header that will be set on the client
+	// when making requests to Vault.
+	ClientUserAgent *string `mapstructure:"client_user_agent"`
+
+	// DefaultLeaseDuration configures the default lease duration when not explicitly
+	// set by vault
+	DefaultLeaseDuration *time.Duration `mapstructure:"default_lease_duration"`
+
+	// LeaseRenewalThreshold configues how long Consul Template should wait for to
+	// refresh dynamic, non-renewable leases, measured as a fraction of the lease
+	// duration.
+	LeaseRenewalThreshold *float64 `mapstructure:"lease_renewal_threshold"`
+
+	// If Token is empty and K8SAuthRoleName is set, it means to use
+	// k8s vault auth method.
+	//
+	// The kubernetes auth method can be used to authenticate with Vault
+	// using a Kubernetes Service Account Token. This method of
+	// authentication makes it easy to introduce a Vault token into
+	// a Kubernetes Pod.
+	//
+	// This can also be set via the VAULT_K8S_AUTH_ROLE_NAME.
+	K8SAuthRoleName *string `mapstructure:"k8s_auth_role_name"`
+	// K8SServiceAccountTokenPath is the path of file that contains
+	// a K8SServiceAccountToken. It will be ignored if K8SServiceAccountToken
+	// is set.
+	//
+	// Default value is "/run/secrets/kubernetes.io/serviceaccount/token".
+	//
+	// This can also be set via the VAULT_K8S_SERVICE_ACCOUNT_TOKEN_PATH.
+	K8SServiceAccountTokenPath *string `mapstructure:"k8s_service_account_token_path"`
+	// Value of an account token for k8s auth method.
+	//
+	// This can also be set via the VAULT_K8S_SERVICE_ACCOUNT_TOKEN.
+	K8SServiceAccountToken *string `mapstructure:"k8s_service_account_token"`
+	// K8SServiceMountPath is a part of k8s login path, by default the value is
+	// "kubernetes". In this case a full path will be "auth/kubernetes/login".
+	//
+	// This can also be set via the VAULT_K8S_SERVICE_MOUNT_PATH.
+	K8SServiceMountPath *string `mapstructure:"k8s_service_mount_path"`
 }
 
 // DefaultVaultConfig returns a configuration that is populated with the
@@ -107,6 +173,9 @@ func (c *VaultConfig) Copy() *VaultConfig {
 		o.SSL = c.SSL.Copy()
 	}
 
+	if c.TLSConfig != nil {
+		o.TLSConfig = c.TLSConfig.Clone()
+	}
 	o.Token = c.Token
 
 	o.VaultAgentTokenFile = c.VaultAgentTokenFile
@@ -116,6 +185,14 @@ func (c *VaultConfig) Copy() *VaultConfig {
 	}
 
 	o.UnwrapToken = c.UnwrapToken
+
+	o.DefaultLeaseDuration = c.DefaultLeaseDuration
+	o.LeaseRenewalThreshold = c.LeaseRenewalThreshold
+
+	o.K8SAuthRoleName = c.K8SAuthRoleName
+	o.K8SServiceAccountToken = c.K8SServiceAccountToken
+	o.K8SServiceAccountTokenPath = c.K8SServiceAccountTokenPath
+	o.K8SServiceMountPath = c.K8SServiceMountPath
 
 	return &o
 }
@@ -162,6 +239,10 @@ func (c *VaultConfig) Merge(o *VaultConfig) *VaultConfig {
 		r.SSL = r.SSL.Merge(o.SSL)
 	}
 
+	if o.TLSConfig != nil {
+		r.TLSConfig = o.TLSConfig.Clone()
+	}
+
 	if o.Token != nil {
 		r.Token = o.Token
 	}
@@ -170,12 +251,40 @@ func (c *VaultConfig) Merge(o *VaultConfig) *VaultConfig {
 		r.VaultAgentTokenFile = o.VaultAgentTokenFile
 	}
 
+	if o.ClientUserAgent != nil {
+		r.ClientUserAgent = o.ClientUserAgent
+	}
+
 	if o.Transport != nil {
 		r.Transport = r.Transport.Merge(o.Transport)
 	}
 
 	if o.UnwrapToken != nil {
 		r.UnwrapToken = o.UnwrapToken
+	}
+
+	if o.DefaultLeaseDuration != nil {
+		r.DefaultLeaseDuration = o.DefaultLeaseDuration
+	}
+
+	if o.LeaseRenewalThreshold != nil {
+		r.LeaseRenewalThreshold = o.LeaseRenewalThreshold
+	}
+
+	if o.K8SAuthRoleName != nil {
+		r.K8SAuthRoleName = o.K8SAuthRoleName
+	}
+
+	if o.K8SServiceAccountToken != nil {
+		r.K8SServiceAccountToken = o.K8SServiceAccountToken
+	}
+
+	if o.K8SServiceAccountTokenPath != nil {
+		r.K8SServiceAccountTokenPath = o.K8SServiceAccountTokenPath
+	}
+
+	if o.K8SServiceMountPath != nil {
+		r.K8SServiceMountPath = o.K8SServiceMountPath
 	}
 
 	return r
@@ -208,6 +317,9 @@ func (c *VaultConfig) Finalize() {
 	if c.SSL.CaCert == nil {
 		c.SSL.CaCert = stringFromEnv([]string{api.EnvVaultCACert}, "")
 	}
+	if c.SSL.CaCertBytes == nil {
+		c.SSL.CaCertBytes = stringFromEnv([]string{api.EnvVaultCACertBytes}, "")
+	}
 	if c.SSL.CaPath == nil {
 		c.SSL.CaPath = stringFromEnv([]string{api.EnvVaultCAPath}, "")
 	}
@@ -222,7 +334,8 @@ func (c *VaultConfig) Finalize() {
 	}
 	if c.SSL.Verify == nil {
 		c.SSL.Verify = antiboolFromEnv([]string{
-			EnvVaultSkipVerify, api.EnvVaultInsecure}, true)
+			EnvVaultSkipVerify, api.EnvVaultInsecure,
+		}, true)
 	}
 	c.SSL.Finalize()
 
@@ -275,6 +388,35 @@ func (c *VaultConfig) Finalize() {
 	if c.Enabled == nil {
 		c.Enabled = Bool(StringPresent(c.Address))
 	}
+
+	if c.DefaultLeaseDuration == nil {
+		c.DefaultLeaseDuration = TimeDuration(DefaultVaultLeaseDuration)
+	}
+
+	if c.LeaseRenewalThreshold == nil {
+		c.LeaseRenewalThreshold = Float64(DefaultLeaseRenewalThreshold)
+	}
+
+	if c.K8SAuthRoleName == nil {
+		c.K8SAuthRoleName = stringFromEnv([]string{
+			"VAULT_K8S_AUTH_ROLE_NAME",
+		}, "")
+	}
+	if c.K8SServiceAccountToken == nil {
+		c.K8SServiceAccountToken = stringFromEnv([]string{
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN",
+		}, "")
+	}
+	if c.K8SServiceAccountTokenPath == nil {
+		c.K8SServiceAccountTokenPath = stringFromEnv([]string{
+			"VAULT_K8S_SERVICE_ACCOUNT_TOKEN_PATH",
+		}, DefaultK8SServiceAccountTokenPath)
+	}
+	if c.K8SServiceMountPath == nil {
+		c.K8SServiceMountPath = stringFromEnv([]string{
+			"VAULT_K8S_SERVICE_MOUNT_PATH",
+		}, DefaultK8SServiceMountPath)
+	}
 }
 
 // GoString defines the printable version of this struct.
@@ -290,10 +432,17 @@ func (c *VaultConfig) GoString() string {
 		"RenewToken:%s, "+
 		"Retry:%#v, "+
 		"SSL:%#v, "+
+		"TLSConfig:%t, "+
 		"Token:%t, "+
 		"VaultAgentTokenFile:%t, "+
 		"Transport:%#v, "+
-		"UnwrapToken:%s"+
+		"UnwrapToken:%s, "+
+		"DefaultLeaseDuration:%s, "+
+		"LeaseRenewalThreshold:%s, "+
+		"K8SAuthRoleName:%s, "+
+		"K8SServiceAccountToken:%s, "+
+		"K8SServiceAccountTokenPath:%s, "+
+		"K8SServiceMountPath:%s, "+
 		"}",
 		StringGoString(c.Address),
 		BoolGoString(c.Enabled),
@@ -301,9 +450,16 @@ func (c *VaultConfig) GoString() string {
 		BoolGoString(c.RenewToken),
 		c.Retry,
 		c.SSL,
+		c.TLSConfig != nil,
 		StringPresent(c.Token),
 		StringPresent(c.VaultAgentTokenFile),
 		c.Transport,
 		BoolGoString(c.UnwrapToken),
+		TimeDurationGoString(c.DefaultLeaseDuration),
+		FloatGoString(c.LeaseRenewalThreshold),
+		StringGoString(c.K8SAuthRoleName),
+		StringGoString(c.K8SServiceAccountToken),
+		StringGoString(c.K8SServiceAccountTokenPath),
+		StringGoString(c.K8SServiceMountPath),
 	)
 }

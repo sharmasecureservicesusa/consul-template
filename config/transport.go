@@ -1,9 +1,13 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package config
 
 import (
 	"fmt"
-	"runtime"
 	"time"
+
+	"github.com/hashicorp/consul-template/dependency"
 )
 
 const (
@@ -17,25 +21,36 @@ const (
 
 	// DefaultIdleConnTimeout is the default connection timeout for idle
 	// connections.
-	DefaultIdleConnTimeout = 90 * time.Second
+	DefaultIdleConnTimeout = 5 * time.Second
 
 	// DefaultMaxIdleConns is the default number of maximum idle connections.
-	DefaultMaxIdleConns = 100
+	DefaultMaxIdleConns = 0
+
+	// DefaultMaxIdleConnsPerHost is the default number of idle connections to use
+	// per host.
+	DefaultMaxIdleConnsPerHost = 100
+
+	// DefaultMaxConnsPerHost is the default number of maximum connections to use
+	// per host. The associated HTTP Transport MaxConnsPerHost is used to limit
+	// the total number of connections per host, including connections in the
+	// dialing, active, and idle states. On limit violation, dials will block.
+	//
+	// Zero means no limit.
+	DefaultMaxConnsPerHost = 0
 
 	// DefaultTLSHandshakeTimeout is the amount of time to negotiate the TLS
 	// handshake.
 	DefaultTLSHandshakeTimeout = 10 * time.Second
 )
 
-var (
-	// DefaultMaxIdleConnsPerHost is the default number of idle connections to use
-	// per host.
-	DefaultMaxIdleConnsPerHost = runtime.GOMAXPROCS(0) + 1
-)
-
 // TransportConfig is the configuration to tune low-level APIs for the
 // interactions on the wire.
 type TransportConfig struct {
+	// CustomDialer overrides the default net.Dial with a custom dialer. This is
+	// useful for instance with Vault Agent Templating to direct Consul Template
+	// requests through an internal cache.
+	CustomDialer dependency.TransportDialer `mapstructure:"-"`
+
 	// DialKeepAlive is the amount of time for keep-alives.
 	DialKeepAlive *time.Duration `mapstructure:"dial_keep_alive"`
 
@@ -56,6 +71,9 @@ type TransportConfig struct {
 	// host.
 	MaxIdleConnsPerHost *int `mapstructure:"max_idle_conns_per_host"`
 
+	// MaxConns is the maximum number of total connections.
+	MaxConnsPerHost *int `mapstructure:"max_conns_per_host"`
+
 	// TLSHandshakeTimeout is the amount of time to wait to complete the TLS
 	// handshake.
 	TLSHandshakeTimeout *time.Duration `mapstructure:"tls_handshake_timeout"`
@@ -75,11 +93,13 @@ func (c *TransportConfig) Copy() *TransportConfig {
 
 	var o TransportConfig
 
+	o.CustomDialer = c.CustomDialer
 	o.DialKeepAlive = c.DialKeepAlive
 	o.DialTimeout = c.DialTimeout
 	o.DisableKeepAlives = c.DisableKeepAlives
 	o.IdleConnTimeout = c.IdleConnTimeout
 	o.MaxIdleConns = c.MaxIdleConns
+	o.MaxConnsPerHost = c.MaxConnsPerHost
 	o.MaxIdleConnsPerHost = c.MaxIdleConnsPerHost
 	o.TLSHandshakeTimeout = c.TLSHandshakeTimeout
 
@@ -104,6 +124,10 @@ func (c *TransportConfig) Merge(o *TransportConfig) *TransportConfig {
 
 	r := c.Copy()
 
+	if o.CustomDialer != nil {
+		r.CustomDialer = o.CustomDialer
+	}
+
 	if o.DialKeepAlive != nil {
 		r.DialKeepAlive = o.DialKeepAlive
 	}
@@ -126,6 +150,10 @@ func (c *TransportConfig) Merge(o *TransportConfig) *TransportConfig {
 
 	if o.MaxIdleConnsPerHost != nil {
 		r.MaxIdleConnsPerHost = o.MaxIdleConnsPerHost
+	}
+
+	if o.MaxConnsPerHost != nil {
+		r.MaxConnsPerHost = o.MaxConnsPerHost
 	}
 
 	if o.TLSHandshakeTimeout != nil {
@@ -161,6 +189,10 @@ func (c *TransportConfig) Finalize() {
 		c.MaxIdleConnsPerHost = Int(DefaultMaxIdleConnsPerHost)
 	}
 
+	if c.MaxConnsPerHost == nil {
+		c.MaxConnsPerHost = Int(DefaultMaxConnsPerHost)
+	}
+
 	if c.TLSHandshakeTimeout == nil {
 		c.TLSHandshakeTimeout = TimeDuration(DefaultTLSHandshakeTimeout)
 	}
@@ -177,12 +209,14 @@ func (c *TransportConfig) GoString() string {
 		"DialTimeout:%s, "+
 		"DisableKeepAlives:%t, "+
 		"MaxIdleConnsPerHost:%d, "+
-		"TLSHandshakeTimeout:%s"+
+		"TLSHandshakeTimeout:%s,"+
+		"MaxConnsPerHost:%d"+
 		"}",
 		TimeDurationVal(c.DialKeepAlive),
 		TimeDurationVal(c.DialTimeout),
 		BoolVal(c.DisableKeepAlives),
 		IntVal(c.MaxIdleConnsPerHost),
 		TimeDurationVal(c.TLSHandshakeTimeout),
+		IntVal(c.MaxConnsPerHost),
 	)
 }

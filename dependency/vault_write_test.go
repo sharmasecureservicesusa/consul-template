@@ -1,3 +1,6 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
@@ -11,8 +14,6 @@ import (
 )
 
 func TestNewVaultWriteQuery(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string
@@ -73,8 +74,6 @@ func TestNewVaultWriteQuery(t *testing.T) {
 }
 
 func TestVaultWriteSecretKV_Fetch(t *testing.T) {
-	t.Parallel()
-
 	// previously triggered a nil-pointer-deref panic in wq.Fetch() with KVv1
 	// due to writeSecret() returning nil for vaultSecret
 	// see GH-1252
@@ -101,7 +100,7 @@ func TestVaultWriteSecretKV_Fetch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		act, err := rq.readSecret(clients, nil)
+		act, err := rq.readSecret(clients)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +134,39 @@ func TestVaultWriteSecretKV_Fetch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		act, err := rq.readSecret(clients, nil)
+		act, err := rq.readSecret(clients)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assert.Equal(t, exp, act.Data["data"])
+	})
+
+	// VaultWriteQuery should work properly on kv-v2 secrets engines if /data/
+	// is not present on secret path
+	t.Run("write_secret_v2_without_data_in_path", func(t *testing.T) {
+		clients, vault := testVaultServer(t, "write_secret_v2_without_data_in_path", "2")
+		secretsPath := vault.secretsPath
+
+		path := secretsPath + "/foo"
+		exp := map[string]interface{}{
+			"bar": "zed",
+		}
+
+		wq, err := NewVaultWriteQuery(path, exp)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, _, err = wq.Fetch(clients, &QueryOptions{})
+		if err != nil {
+			fmt.Println(err)
+		}
+
+		rq, err := NewVaultReadQuery(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act, err := rq.readSecret(clients)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,8 +175,6 @@ func TestVaultWriteSecretKV_Fetch(t *testing.T) {
 }
 
 func TestVaultWriteQuery_Fetch(t *testing.T) {
-	t.Parallel()
-
 	clients := testClients
 
 	if err := clients.Vault().Sys().Mount("transit", &api.MountInput{
@@ -177,7 +206,8 @@ func TestVaultWriteQuery_Fetch(t *testing.T) {
 			},
 			&Secret{
 				Data: map[string]interface{}{
-					"ciphertext": "",
+					"ciphertext":  "",
+					"key_version": "",
 				},
 			},
 			false,
@@ -210,6 +240,7 @@ func TestVaultWriteQuery_Fetch(t *testing.T) {
 				act.(*Secret).Renewable = false
 				if act.(*Secret).Data["ciphertext"] != "" {
 					act.(*Secret).Data["ciphertext"] = ""
+					act.(*Secret).Data["key_version"] = ""
 				}
 			}
 
@@ -275,15 +306,12 @@ func TestVaultWriteQuery_Fetch(t *testing.T) {
 		dataCh := make(chan interface{}, 1)
 		errCh := make(chan error, 1)
 		go func() {
-			for {
-				data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
-				if err != nil {
-					errCh <- err
-					return
-				}
-				dataCh <- data
+			data, _, err := d.Fetch(clients, &QueryOptions{WaitIndex: qm.LastIndex})
+			if err != nil {
+				errCh <- err
 				return
 			}
+			dataCh <- data
 		}()
 
 		select {
@@ -331,8 +359,6 @@ func TestVaultWriteQuery_Fetch(t *testing.T) {
 }
 
 func TestVaultWriteQuery_String(t *testing.T) {
-	t.Parallel()
-
 	cases := []struct {
 		name string
 		i    string

@@ -1,22 +1,38 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package child
 
 import (
-	"io/ioutil"
+	"bytes"
+	"io"
+	"log"
 	"os"
 	"reflect"
+	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/consul-template/signals"
+	"github.com/hashicorp/go-hclog"
+
 	"github.com/hashicorp/go-gatedio"
+	"golang.org/x/sys/unix"
 )
 
-const fileWaitSleepDelay = 500 * time.Millisecond
+const fileWaitSleepDelay = 50 * time.Millisecond
+
+func TestMain(m *testing.M) {
+	log.SetOutput(io.Discard)
+	os.Exit(m.Run())
+}
 
 func testChild(t *testing.T) *Child {
 	c, err := New(&NewInput{
-		Stdout:       ioutil.Discard,
-		Stderr:       ioutil.Discard,
+		Stdout:       io.Discard,
+		Stderr:       io.Discard,
 		Command:      "echo",
 		Args:         []string{"hello", "world"},
 		ReloadSignal: os.Interrupt,
@@ -31,8 +47,6 @@ func testChild(t *testing.T) *Child {
 }
 
 func TestNew(t *testing.T) {
-	t.Parallel()
-
 	stdin := gatedio.NewByteBuffer()
 	stdout := gatedio.NewByteBuffer()
 	stderr := gatedio.NewByteBuffer()
@@ -106,8 +120,6 @@ func TestNew(t *testing.T) {
 }
 
 func TestNew_errMissingCommand(t *testing.T) {
-	t.Parallel()
-
 	_, err := New(nil)
 	if err == nil {
 		t.Fatal("expected error")
@@ -119,8 +131,6 @@ func TestNew_errMissingCommand(t *testing.T) {
 }
 
 func TestExitCh_noProcess(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	ch := c.ExitCh()
 	if ch != nil {
@@ -129,8 +139,6 @@ func TestExitCh_noProcess(t *testing.T) {
 }
 
 func TestExitCh(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -144,18 +152,14 @@ func TestExitCh(t *testing.T) {
 }
 
 func TestPid_noProcess(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	pid := c.Pid()
 	if pid != 0 {
-		t.Errorf("expected %q to be 0", pid)
+		t.Errorf("expected %d to be 0", pid)
 	}
 }
 
 func TestPid(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -169,8 +173,6 @@ func TestPid(t *testing.T) {
 }
 
 func TestStart(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 
 	// Set our own reader and writer so we can verify they are wired to the child.
@@ -204,14 +206,12 @@ func TestStart(t *testing.T) {
 }
 
 func TestSignal(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
-	c.command = "bash"
-	c.args = []string{"-c", "trap 'echo one; exit' SIGUSR1; while true; do sleep 0.2; done"}
+	c.command = "sh"
+	c.args = []string{"-c", "trap 'echo one; exit' USR1; while true; do sleep 0.2; done"}
 
 	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
+	c.stdout = out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -235,8 +235,6 @@ func TestSignal(t *testing.T) {
 }
 
 func TestSignal_noProcess(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	if err := c.Signal(syscall.SIGUSR1); err != nil {
 		// Just assert there is no error
@@ -245,15 +243,13 @@ func TestSignal_noProcess(t *testing.T) {
 }
 
 func TestReload_signal(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
-	c.command = "bash"
-	c.args = []string{"-c", "trap 'echo one; exit' SIGUSR1; while true; do sleep 0.2; done"}
+	c.command = "sh"
+	c.args = []string{"-c", "trap 'echo one; exit' USR1; while true; do sleep 0.2; done"}
 	c.reloadSignal = syscall.SIGUSR1
 
 	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
+	c.stdout = out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -276,17 +272,12 @@ func TestReload_signal(t *testing.T) {
 	}
 }
 
-func TestReload_noSignal(t *testing.T) {
-	t.Parallel()
-
+func TestReload_nilSignal(t *testing.T) {
 	c := testChild(t)
-	c.command = "bash"
+	c.command = "sh"
 	c.args = []string{"-c", "while true; do sleep 0.2; done"}
 	c.killTimeout = 10 * time.Millisecond
-	c.reloadSignal = nil
-
-	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
+	c.reloadSignal = signals.SIGNULL
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -309,8 +300,38 @@ func TestReload_noSignal(t *testing.T) {
 	// Get the new pid
 	npid := c.cmd.Process.Pid
 
-	// Stop the child now
-	c.Stop()
+	if opid != npid {
+		t.Error("unexpected process restart")
+	}
+}
+
+func TestReload_noSignal(t *testing.T) {
+	c := testChild(t)
+	c.command = "sh"
+	c.args = []string{"-c", "while true; do sleep 0.2; done"}
+	c.killTimeout = 10 * time.Millisecond
+	c.reloadSignal = nil
+
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+
+	// For some reason bash doesn't start immediately
+	time.Sleep(fileWaitSleepDelay)
+
+	// Grab the original pid
+	opid := c.cmd.Process.Pid
+
+	if err := c.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Give time for the file to flush
+	time.Sleep(fileWaitSleepDelay)
+
+	// Get the new pid
+	npid := c.cmd.Process.Pid
 
 	if opid == npid {
 		t.Error("expected new process to restart")
@@ -318,8 +339,6 @@ func TestReload_noSignal(t *testing.T) {
 }
 
 func TestReload_noProcess(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	c.reloadSignal = syscall.SIGUSR1
 	if err := c.Reload(); err != nil {
@@ -328,15 +347,13 @@ func TestReload_noProcess(t *testing.T) {
 }
 
 func TestKill_signal(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
-	c.command = "bash"
-	c.args = []string{"-c", "trap 'echo one; exit' SIGUSR1; while true; do sleep 0.2; done"}
+	c.command = "sh"
+	c.args = []string{"-c", "trap 'echo one; exit' USR1; while true; do sleep 0.2; done"}
 	c.killSignal = syscall.SIGUSR1
 
 	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
+	c.stdout = out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -358,16 +375,11 @@ func TestKill_signal(t *testing.T) {
 }
 
 func TestKill_noSignal(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
-	c.command = "bash"
+	c.command = "sh"
 	c.args = []string{"-c", "while true; do sleep 0.2; done"}
 	c.killTimeout = 20 * time.Millisecond
 	c.killSignal = nil
-
-	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -388,24 +400,22 @@ func TestKill_noSignal(t *testing.T) {
 }
 
 func TestKill_noProcess(t *testing.T) {
-	t.Parallel()
-
 	c := testChild(t)
 	c.killSignal = syscall.SIGUSR1
 	c.Kill()
 }
 
 func TestStop_noWaitForSplay(t *testing.T) {
-	t.Parallel()
 	c := testChild(t)
-	c.command = "bash"
-	c.args = []string{"-c", "trap 'echo one; exit' SIGUSR1; while true; do sleep 0.2; done"}
+	c.command = "sh"
+	c.args = []string{"-c", "trap 'echo one; exit' USR1; while true; do sleep 0.2; done"}
 	c.splay = 100 * time.Second
 	c.reloadSignal = nil
 	c.killSignal = syscall.SIGUSR1
+	c.setpgid = true
 
 	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
+	c.stdout = out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -423,22 +433,18 @@ func TestStop_noWaitForSplay(t *testing.T) {
 		t.Errorf("expected %q to be %q", out.String(), expected)
 	}
 
-	if killEndTime.Sub(killStartTime) > 500*time.Millisecond {
+	if killEndTime.Sub(killStartTime) > fileWaitSleepDelay {
 		t.Error("expected not to wait for splay")
 	}
 }
 
 func TestStop_childAlreadyDead(t *testing.T) {
-	t.Parallel()
 	c := testChild(t)
-	c.command = "bash"
+	c.command = "sh"
 	c.args = []string{"-c", "exit 1"}
 	c.splay = 100 * time.Second
 	c.reloadSignal = nil
 	c.killSignal = syscall.SIGTERM
-
-	out := gatedio.NewByteBuffer()
-	c.stdout, c.stderr = out, out
 
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
@@ -451,7 +457,183 @@ func TestStop_childAlreadyDead(t *testing.T) {
 	c.Stop()
 	killEndTime := time.Now()
 
-	if killEndTime.Sub(killStartTime) > 500*time.Millisecond {
+	if killEndTime.Sub(killStartTime) > fileWaitSleepDelay {
 		t.Error("expected not to wait for splay")
+	}
+}
+
+func TestSetpgid(t *testing.T) {
+	t.Run("true", func(t *testing.T) {
+		c := testChild(t)
+		c.command = "sh"
+		c.args = []string{"-c", "while true; do sleep 0.2; done"}
+		// default, but to be explicit for the test
+		c.setsid = false
+		c.setpgid = true
+
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer c.Stop()
+
+		// when setsid is false, the pid and gpid should be the same
+		gpid, err := syscall.Getpgid(c.Pid())
+		if err != nil {
+			t.Fatal("Getpgid error:", err)
+		}
+
+		if c.Pid() != gpid {
+			t.Fatal("pid and gpid should match")
+		}
+	})
+	t.Run("false", func(t *testing.T) {
+		c := testChild(t)
+		c.command = "sh"
+		c.args = []string{"-c", "while true; do sleep 0.2; done"}
+		c.setsid = false
+		c.setpgid = false
+
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer c.Stop()
+
+		// when setpgid is false, the pid and gpid should not be the same
+		gpid, err := syscall.Getpgid(c.Pid())
+		if err != nil {
+			t.Fatal("Getpgid error:", err)
+		}
+
+		if c.Pid() == gpid {
+			t.Fatal("pid and gpid should NOT match")
+		}
+	})
+}
+
+func TestSetsid(t *testing.T) {
+	t.Run("true", func(t *testing.T) {
+		c := testChild(t)
+		c.command = "sh"
+		c.args = []string{"-c", "while true; do sleep 0.2; done"}
+		c.setsid = true
+		c.setpgid = false
+
+		var err error
+
+		if err = c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer c.Stop()
+
+		var sid = -1
+
+		os := runtime.GOOS
+
+		switch os {
+		//  Using x/sys/unix for Unix systems
+		case "linux", "darwin":
+			sid, err = unix.Getsid(c.Pid())
+			if err != nil {
+				t.Fatal("Getsid error:", err)
+			}
+		// Stub for windows which isn't supported
+		case "windows":
+			sid = c.Pid()
+		}
+
+		// when setsid is true, the pid and sid should match
+		if c.Pid() != sid {
+			t.Fatal("pid and sid should match when setsid is true")
+		}
+	})
+	t.Run("false", func(t *testing.T) {
+		c := testChild(t)
+		c.command = "sh"
+		c.args = []string{"-c", "while true; do sleep 0.2; done"}
+		c.setsid = false
+		c.setpgid = false
+
+		var err error
+
+		if err = c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer c.Stop()
+
+		var sid int
+
+		os := runtime.GOOS
+
+		switch os {
+		//  Using x/sys/unix for Unix systems
+		case "darwin":
+		case "linux":
+			sid, err = unix.Getsid(c.Pid())
+			if err != nil {
+				t.Fatal("Getsid error:", err)
+			}
+		// Stub for windows which isn't supported
+		case "windows":
+			sid = -1
+		}
+
+		// when setsid is false, the pid and sid should not match
+		if c.Pid() == sid {
+			t.Fatal("pid and sid should not match when setsid is false")
+		}
+	})
+}
+
+func TestLog(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer func() {
+		log.SetOutput(os.Stderr)
+	}()
+
+	c := testChild(t)
+	c.command = "sh"
+	c.args = []string{"-c", "echo 1"}
+
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	expected := "[INFO] (child) spawning: sh -c echo 1\n"
+	actual := buf.String()
+
+	// trim off leading timestamp
+	index := strings.Index(actual, "[")
+	actual = actual[index:]
+	if actual != expected {
+		t.Fatalf("Expected '%s' to be '%s'", actual, expected)
+	}
+}
+
+func TestCustomLogger(t *testing.T) {
+	var buf bytes.Buffer
+
+	c := testChild(t)
+	c.command = "sh"
+	c.args = []string{"-c", "echo 1"}
+	c.logger = hclog.New(&hclog.LoggerOptions{
+		Output: &buf,
+	}).With("child-name", "echo").StandardLogger(&hclog.StandardLoggerOptions{
+		InferLevels: true,
+		ForceLevel:  0,
+	})
+
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	expected := " [INFO]  (child) spawning: sh -c echo 1: child-name=echo\n"
+	actual := buf.String()
+
+	// trim off leading timestamp
+	index := strings.Index(actual, " ")
+	actual = actual[index:]
+	if actual != expected {
+		t.Fatalf("Expected '%s' to be '%s'", actual, expected)
 	}
 }

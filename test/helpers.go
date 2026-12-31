@@ -1,7 +1,9 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package test
 
 import (
-	"io/ioutil"
 	"os"
 	"strings"
 	"sync"
@@ -9,19 +11,26 @@ import (
 	"time"
 
 	"github.com/hashicorp/consul/sdk/testutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func CreateTempfile(b []byte, t *testing.T) *os.File {
-	f, err := ioutil.TempFile(os.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
+// CreateTempfile that will be closed and removed at the end of the test.
+func CreateTempfile(tb testing.TB, b []byte) *os.File {
+	tb.Helper()
+
+	f, err := os.CreateTemp(os.TempDir(), "")
+	require.NoError(tb, err)
+
+	tb.Cleanup(func() {
+		fName := f.Name()
+		assert.NoError(tb, f.Close())
+		assert.NoError(tb, os.Remove(fName))
+	})
 
 	if len(b) > 0 {
 		_, err = f.Write(b)
-		if err != nil {
-			t.Fatal(err)
-		}
+		assert.NoError(tb, err)
 	}
 
 	return f
@@ -47,7 +56,7 @@ func WaitForContents(t *testing.T, d time.Duration, p, c string) {
 			default:
 			}
 
-			actual, err := ioutil.ReadFile(p)
+			actual, err := os.ReadFile(p)
 			if err != nil && !os.IsNotExist(err) {
 				errCh <- err
 				return
@@ -88,9 +97,11 @@ func (t *TestingTB) DoCleanup() {
 	t.cleanup()
 }
 
-func (*TestingTB) Failed() bool                { return false }
-func (*TestingTB) Logf(string, ...interface{}) {}
-func (*TestingTB) Name() string                { return "TestingTB" }
+func (*TestingTB) Failed() bool                  { return false }
+func (*TestingTB) Logf(string, ...interface{})   {}
+func (*TestingTB) Fatalf(string, ...interface{}) {}
+func (*TestingTB) Name() string                  { return "TestingTB" }
+func (*TestingTB) Helper()                       {}
 func (t *TestingTB) Cleanup(f func()) {
 	t.Lock()
 	defer t.Unlock()
@@ -102,3 +113,11 @@ func (t *TestingTB) Cleanup(f func()) {
 		}
 	}
 }
+func (*TestingTB) Error(...any)          {}
+func (*TestingTB) Errorf(string, ...any) {}
+func (*TestingTB) Fail()                 {}
+func (*TestingTB) FailNow()              {}
+func (*TestingTB) Fatal(...any)          {}
+func (*TestingTB) Log(...any)            {}
+func (*TestingTB) Setenv(string, string) {}
+func (*TestingTB) TempDir() string       { return "" }

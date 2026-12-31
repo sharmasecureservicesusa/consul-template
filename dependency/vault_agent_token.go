@@ -1,24 +1,23 @@
+// Copyright IBM Corp. 2014, 2025
+// SPDX-License-Identifier: MPL-2.0
+
 package dependency
 
 import (
-	"io/ioutil"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 )
 
-var (
-	// Ensure implements
-	_ Dependency = (*VaultAgentTokenQuery)(nil)
-)
+// Ensure implements
+var _ Dependency = (*VaultAgentTokenQuery)(nil)
 
 const (
 	// VaultAgentTokenSleepTime is the amount of time to sleep between queries, since
 	// the fsnotify library is not compatible with solaris and other OSes yet.
-	VaultAgentTokenSleepTime = 15 * time.Second
+	VaultAgentTokenSleepTime = DefaultNonBlockingQuerySleepTime
 )
 
 // VaultAgentTokenQuery is the dependency to Vault Agent token
@@ -41,6 +40,7 @@ func NewVaultAgentTokenQuery(path string) (*VaultAgentTokenQuery, error) {
 func (d *VaultAgentTokenQuery) Fetch(clients *ClientSet, opts *QueryOptions) (interface{}, *ResponseMetadata, error) {
 	log.Printf("[TRACE] %s: READ %s", d, d.path)
 
+	var token string
 	select {
 	case <-d.stopCh:
 		log.Printf("[TRACE] %s: stopped", d)
@@ -52,16 +52,15 @@ func (d *VaultAgentTokenQuery) Fetch(clients *ClientSet, opts *QueryOptions) (in
 
 		log.Printf("[TRACE] %s: reported change", d)
 
-		token, err := ioutil.ReadFile(d.path)
+		raw_token, err := os.ReadFile(d.path)
 		if err != nil {
 			return "", nil, errors.Wrap(err, d.String())
 		}
-
 		d.stat = r.stat
-		clients.Vault().SetToken(strings.TrimSpace(string(token)))
+		token = string(raw_token)
 	}
 
-	return respWithMetadata("")
+	return respWithMetadata(token)
 }
 
 // CanShare returns if this dependency is sharable.
